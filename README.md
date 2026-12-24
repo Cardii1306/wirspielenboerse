@@ -50,7 +50,8 @@ Tipp: Der Link ist öffentlich. Mit einem Einladungscode bleiben Fremde draußen
 
 - **Kursquelle:** Sparcero sammelt die Handelsdaten, die EU-Börsen nach 15 Minuten kostenlos veröffentlichen müssen. Zeigen darfst du sie, solange niemand dafür bezahlt und „Data by Sparcero“ auf der Seite steht (steht unten). Der Dienst ist noch sehr jung. Fällt er aus, warten Orders, und Spielstände bleiben erhalten.
 - **Verzögerung:** Krypto und Währungen sind in Echtzeit. Bei allem anderen gilt der erste Börsenkurs nach dem Abschicken der Order, der etwa 15 Minuten später eintrifft. So kann niemand mit Wissen handeln, das im Spiel noch nicht angekommen ist.
-- **Dividenden:** Die Quelle liefert keine. Trag große Dividenden am Tag des Abschlags mit `game.dividende` ein (siehe `supabase/verwaltung.sql`), sonst lohnt es sich, Aktien kurz vorher zu shorten.
+- **Ausschüttungen:** Staatsanleihen zahlen monatlich, viele Aktien vierteljährlich. Die Sätze sind grob von Hand gesetzt und stehen in `supabase/setup.sql` unter „Künstliche Ausschüttungen“. Der Ertrag läuft täglich auf, damit niemand kurz vor dem Stichtag einsteigt und abkassiert.
+- **Echte Dividendentage:** Am Tag einer echten Dividende fällt der Börsenkurs. Wer kurz vorher shortet, könnte das ausnutzen. Mit `game.dividende` belastest du solche frischen Shorts (siehe `supabase/verwaltung.sql`).
 - **Aktiensplits:** Ab 3:1 werden sie automatisch erkannt. Halbiert sich ein Kurs schlagartig, hält das Spiel ihn bis zu 24 Stunden an, und du entscheidest mit `game.split` oder `game.kurs_ok`.
 - **Anmeldung:** Ohne PIN kann jeder mit dem Link ein Portfolio öffnen. Wer das nicht will, vergibt beim Mitmachen eine PIN.
 - **Pausieren:** Supabase legt kostenlose Projekte still, wenn eine Woche lang kaum etwas passiert, und warnt vorher per E-Mail. Solange mitgespielt wird, sollte das nicht vorkommen. Falls doch: im Dashboard auf „Resume“ klicken.

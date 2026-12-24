@@ -9,7 +9,7 @@ select * from game.log order by id desc limit 20;
 update game.settings set api_key = 'HIER_DEIN_SCHLUESSEL';
 select game.tick();
 
--- Dividende gutschreiben: Kürzel und Euro je Stück, am Tag des Dividendenabschlags ausführen
+-- Echter Dividendentag: belastet Shorts der letzten 14 Tage (Kürzel, Euro je Stück)
 select game.dividende('ALV', 17.10);
 
 -- Aktiensplit von Hand (hier 2:1), wenn ein Kurs angehalten wurde. War es ein echter Absturz: select game.kurs_ok('KO');
@@ -27,6 +27,9 @@ delete from game.snapshots where player_id in (select id from weg);
 
 -- Zinsen anpassen, etwa nach einem EZB-Entscheid (gilt rückwirkend für laufende Hebelpositionen)
 update game.settings set cash_rate = 0.03, fin_rate = 0.045;
+
+-- Ausschüttung ändern, hier Allianz auf 4 % im Jahr (setup.sql setzt sie beim erneuten Ausführen zurück)
+update game.instruments set yield = 0.04 where id = 'ALV';
 
 -- Maximalen Hebel ändern (setup.sql setzt ihn beim erneuten Ausführen zurück)
 update game.instruments set max_lev = 5 where cat = 'aktie';

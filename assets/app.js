@@ -293,11 +293,11 @@ function vPortfolio() {
   const el = h("div", { class: "cols" }, h("div", { class: "stack" }, h("div", {}, top, c && h("div", { style: "margin-top:24px" }, c.el, h("div", { style: "margin:10px 0 0 -14px" }, chips([[7, "1 Woche"], [30, "1 Monat"], [0, "Gesamt"]], 0, v => { days = v; update(); })))), body), side);
   update(); return { el, update };
 }
-const KIND = { eroeffnet: "Eröffnet", geschlossen: "Verkauft", "stop-loss": "Verlustgrenze erreicht", "take-profit": "Gewinnziel erreicht", totalverlust: "Totalverlust", spielende: "Spielende", dividende: "Dividende", split: "Aktiensplit" };
+const KIND = { eroeffnet: "Eröffnet", geschlossen: "Verkauft", "stop-loss": "Verlustgrenze erreicht", "take-profit": "Gewinnziel erreicht", totalverlust: "Totalverlust", spielende: "Spielende", dividende: "Dividende", zins: "Zinszahlung", split: "Aktiensplit" };
 function tradeRow(t) {
   const i = I[t.i] || { name: t.i };
   return h("li", {}, h("div", { class: "row", style: "grid-template-columns:minmax(0,1fr) auto" }, h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, `${t.kind === "geschlossen" && t.side < 0 ? "Short geschlossen" : KIND[t.kind] || t.kind}, ${date(t.t, "dt")}`)),
-    h("div", { class: "r" }, h("div", { class: "t" }, t.kind === "split" ? "× " + nf(0, { maximumFractionDigits: 3 }).format(t.amount) : t.kind === "dividende" ? sEur(t.amount) : eur(t.amount)), t.pnl != null && h("div", { class: "small " + tone(t.pnl) }, sEur(t.pnl)), t.kind === "eroeffnet" && h("div", { class: "s" }, sideText(t.side, t.lev)))));
+    h("div", { class: "r" }, h("div", { class: "t" }, t.kind === "split" ? "× " + nf(0, { maximumFractionDigits: 3 }).format(t.amount) : t.kind === "dividende" || t.kind === "zins" ? sEur(t.amount) : eur(t.amount)), t.pnl != null && h("div", { class: "small " + tone(t.pnl) }, sEur(t.pnl)), t.kind === "eroeffnet" && h("div", { class: "s" }, sideText(t.side, t.lev)))));
 }
 
 let mk = { q: "", cat: "alle", sort: "std" };
@@ -353,7 +353,7 @@ function vInstrument(id) {
     cashLine.textContent = me() ? eur(me().cash) + " frei" : "";
     const cost = f.side > 0 ? vol * (f.lev - 1) / f.lev * S.cfg.finRate : vol * S.cfg.shortFee, liq = i.p * (1 - f.side / f.lev);
     sum.replaceChildren(...[["Bewegtes Volumen", eur(vol)], ["Entspricht", nf(0, { maximumFractionDigits: 4 }).format(vol / i.e) + (i.cat === "waehrung" ? " " + i.id : " Stück")],
-      (f.lev > 1 || f.side < 0) && ["Totalverlust bei", `${money(liq, i.c)} (${pct(liq / i.p - 1, 1)})`], cost > 0 && [f.side > 0 ? "Zins für Geliehenes" : "Leihgebühr", eur(cost / 365) + " am Tag"], ["Ordergebühr", build ? "keine" : eur(S.cfg.fee)]].filter(Boolean).map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b))));
+      (f.lev > 1 || f.side < 0) && ["Totalverlust bei", `${money(liq, i.c)} (${pct(liq / i.p - 1, 1)})`], cost > 0 && [f.side > 0 ? "Zins für Geliehenes" : "Leihgebühr", eur(cost / 365) + " am Tag"], i.y > 0 && [f.side > 0 ? "Ausschüttung an dich" : "Ausschüttung zahlst du", eur(vol * i.y / 12 * i.m) + (i.m === 1 ? " im Monat" : " im Quartal")], ["Ordergebühr", build ? "keine" : eur(S.cfg.fee)]].filter(Boolean).map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b))));
     go.textContent = !me() ? "Erst Namen eintragen" : build ? `Für ${eur(s, s % 1 ? 2 : 0)} einplanen` : `Für ${eur(s, s % 1 ? 2 : 0)} ${f.side > 0 ? "kaufen" : "shorten"}`;
     go.disabled = me() && !(s > 0) || S.phase === "ende";
     wait.textContent = build || i.o || S.phase === "ende" ? "" : i.d ? "Dein Preis ist der erste Börsenkurs ab jetzt. Weil Kurse hier 15 Minuten verspätet ankommen, siehst du ihn erst dann." : "Die Börse ist gerade geschlossen. Deine Order wird zum ersten Kurs nach der Öffnung ausgeführt."; wait.hidden = !wait.textContent;
@@ -373,9 +373,10 @@ function vInstrument(id) {
   stake.id = "stake";
   const update = () => {
     const i = I[id], ch = i.p / i.v - 1;
-    top.replaceChildren(h("a", { class: "link", href: "#/markt" }, "Zurück zu den Märkten"), h("h1", { style: "margin-top:14px" }, i.name), h("p", { class: "mute", style: "margin-top:4px" }, `${i.sub}, ${i.id}`),
+    top.replaceChildren(...[h("a", { class: "link", href: "#/markt" }, "Zurück zu den Märkten"), h("h1", { style: "margin-top:14px" }, i.name), h("p", { class: "mute", style: "margin-top:4px" }, `${i.sub}, ${i.id}`),
       h("p", { class: "big", style: "margin-top:20px" }, money(i.p, i.c)), h("p", { class: "sub" }, h("span", { class: tone(ch) }, pct(ch) + " heute"), i.c !== "EUR" && h("span", { class: "mute" }, "  " + money(i.e, "EUR"))),
-      h("p", { class: "small mute", style: "margin-top:6px" }, h("span", { class: "live" + (i.d && !i.h ? " on" : "") }, `${i.h ? "Kurs angehalten, vermutlich Aktiensplit" : i.o ? "Echtzeitkurs" : i.d ? "15 Minuten verzögert" : "Börse geschlossen"}, Stand ${date(i.t, now() - i.t > 72000 ? "dt" : "time")}`)));
+      i.y > 0 && h("p", { class: "small", style: "margin-top:10px;font-weight:550" }, `Schüttet ${plainPct(i.y)} im Jahr aus, ${i.m === 1 ? "monatlich" : "vierteljährlich"}`),
+      h("p", { class: "small mute", style: "margin-top:6px" }, h("span", { class: "live" + (i.d && !i.h ? " on" : "") }, `${i.h ? "Kurs angehalten, vermutlich Aktiensplit" : i.o ? "Echtzeitkurs" : i.d ? "15 Minuten verzögert" : "Börse geschlossen"}, Stand ${date(i.t, now() - i.t > 72000 ? "dt" : "time")}`))].filter(Boolean));
     const m = me(), P = m ? m.positions.filter(p => p.i === id) : [], O = m ? m.orders.filter(o => o.i === id) : [];
     mine.replaceChildren(...(P.length + O.length ? [h("div", { class: "head" }, h("h2", {}, S.phase === "aufbau" ? "Von dir eingeplant" : "Deine Positionen")), h("ul", { class: "list" }, P.map(p => posRow(p, true)), O.map(orderRow))] : [])); mine.hidden = !(P.length + O.length); calc();
   };
@@ -410,7 +411,9 @@ function vRules() {
     H2("Kurse"), P("Krypto und Währungen kommen in Echtzeit, Orders werden sofort ausgeführt. Alle anderen Kurse sind Handelskurse deutscher Börsen in Euro und treffen mit 15 Minuten Verzögerung ein."),
       P("Damit niemand mit Wissen aus den letzten 15 Minuten handelt, gilt für jede Order der erste Börsenkurs nach dem Moment, in dem du sie abschickst. Du erfährst ihn etwa 15 Minuten später. Nachts und am Wochenende wartet die Order auf die nächste Öffnung."),
       P("US-Aktien werden zu ihrem Euro-Kurs gehandelt. Du trägst also auch das Wechselkursrisiko."),
-    H2("Dividenden, Staatsanleihen und Rohstoffe"), P("Dividenden stecken nicht automatisch im Spiel. Trägt der Spielleiter eine ein, wird sie Long-Positionen gutgeschrieben und Short-Positionen abgezogen. Aktiensplits werden verrechnet. Steuern gibt es nicht."),
+    H2("Dividenden, Staatsanleihen und Rohstoffe"), P("Staatsanleihen schütten monatlich Zinsen aus, viele Aktien vierteljährlich eine Dividende. Wie viel, steht beim jeweiligen Wert. Die Sätze sind für das Spiel festgelegt und entsprechen nicht genau den echten Zahlungen."),
+      P("Der Ertrag läuft täglich auf und wird zum Ersten des Monats oder Quartals deinem Guthaben gutgeschrieben. Verkaufst du vorher, bekommst du den Anteil bis dahin. Mit Hebel gilt er für das ganze Volumen, bei Short zahlst du ihn."),
+      P("Inflationsanleihen und Index-Fonds schütten nicht aus, weil sie Erträge wieder anlegen. Das steckt schon im Kurs. Aktiensplits werden verrechnet, Steuern gibt es nicht."),
       P("Staatsanleihen, Indizes und Rohstoffe handelst du über börsengehandelte Fonds. Fonds auf Öl, Gas und Agrarrohstoffe halten Terminkontrakte, die laufend erneuert werden. Ihr Kurs kann deshalb spürbar vom Rohstoffpreis abweichen."),
     P(h("span", { class: "mute" }, "Alles hier ist Spielgeld und keine Anlageberatung. Kursdaten ohne Gewähr. Data by Sparcero, Krypto und Währungen von Kraken."))) };
 }
@@ -430,7 +433,7 @@ function positionDialog(pid) {
   const val = v => v == null ? "" : nf(0, { maximumFractionDigits: 2 }).format(v * 100), sl = h("input", { inputMode: "decimal", placeholder: "keine", value: val(p.sl) }), tp = h("input", { inputMode: "decimal", placeholder: "keine", value: val(p.tp) });
   const save = h("button", { type: "button", class: "btn soft", style: "margin-top:12px", onclick: async () => { const g = e => e.value.trim() === "" ? null : num(e.value) / 100, a = g(sl), b = g(tp); if (Number.isNaN(a) || Number.isNaN(b)) { err.textContent = "Grenzen bitte als Zahl eingeben, zum Beispiel 25."; return; } const x = await act("bs_protect", { p_token: store.token, p_position: pid, p_sl: a, p_tp: b }, save); if (x.error) err.textContent = x.error; else { err.textContent = ""; toast("Grenzen gespeichert"); } } }, "Grenzen speichern");
   const kv = [["Einsatz", eur(p.stake)], ["Volumen beim Kauf", eur(p.stake * p.lev)], [i.cat === "waehrung" ? "Betrag" : "Stück", nf(0, { maximumFractionDigits: 4 }).format(p.qty)], ["Einstiegskurs", money(p.entry, "EUR")], ["Aktueller Kurs", money(p.eur, "EUR")],
-    (p.lev > 1 || p.side < 0) && ["Totalverlust bei etwa", money(liq, i.c)], Math.abs(p.income) > .005 && ["Dividenden", sEur(p.income)], p.fin > .005 && ["Finanzierung bisher", eur(-p.fin)], ["Eröffnet", date(p.at, "dt")]].filter(Boolean);
+    (p.lev > 1 || p.side < 0) && ["Totalverlust bei etwa", money(liq, i.c)], Math.abs(p.acc) > .005 && ["Aufgelaufene Ausschüttung", sEur(p.acc)], Math.abs(p.paid) > .005 && [p.side > 0 ? "Schon ausgezahlt" : "Schon gezahlt", sEur(p.paid)], p.fin > .005 && ["Finanzierung bisher", eur(-p.fin)], ["Eröffnet", date(p.at, "dt")]].filter(Boolean);
   openDialog(i.name, h("p", { class: "mute", style: "margin-top:-14px" }, sideText(p.side, p.lev)), h("p", { class: "big", style: "font-size:38px;margin-top:14px" }, eur(p.value)), h("p", { class: "sub " + tone(r) }, `${sEur(r)} (${pct(r / p.stake)})`),
     h("dl", { class: "kv", style: "margin:16px 0" }, kv.map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b)))),
     S.phase === "spiel" && h("div", { class: "form" }, h("details", { class: "more", open: p.sl != null || p.tp != null }, h("summary", {}, "Verlust und Gewinn begrenzen"), h("div", { class: "two" }, h("label", { class: "f" }, "Bei Verlust von", h("div", { class: "inp" }, sl, h("span", {}, "%"))), h("label", { class: "f" }, "Bei Gewinn von", h("div", { class: "inp" }, tp, h("span", {}, "%")))), save),

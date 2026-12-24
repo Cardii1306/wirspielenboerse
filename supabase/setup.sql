@@ -47,6 +47,8 @@ create table if not exists game.instruments (
 );
 alter table game.instruments add column if not exists src text not null default 'eu';   -- 'eu' = Sparcero (feed ist die ISIN), 'kraken'
 alter table game.instruments add column if not exists ref double precision;              -- Kurs vom 23.12.2026 in Euro, prüft beim ersten Abruf die ISIN
+alter table game.instruments add column if not exists yield double precision not null default 0;  -- künstliche Ausschüttung pro Jahr, 0.03 = 3 %
+alter table game.instruments add column if not exists pay_months int not null default 3;          -- 1 = monatlich, 3 = vierteljährlich
 create table if not exists game.quotes (
   id text primary key references game.instruments(id) on delete cascade,
   price double precision not null, prev double precision, currency text not null,
@@ -72,6 +74,8 @@ create table if not exists game.positions (
   income double precision not null default 0, sl double precision, tp double precision,
   opened_at timestamptz not null
 );
+alter table game.positions add column if not exists paid_at timestamptz;                       -- letzte Ausschüttung
+alter table game.positions add column if not exists paid double precision not null default 0;   -- bisher ausgezahlt
 create index if not exists positions_player on game.positions(player_id);
 create table if not exists game.orders (
   id bigserial primary key, player_id int not null references game.players(id) on delete cascade,
@@ -212,9 +216,9 @@ select l.*, cat = 'waehrung', row_number() over () from (values
  ('EXHA','DE0006289465','Bundesanleihen gesamt','anleihe','Deutschland, alle Laufzeiten',20,'eu',null),
  ('EXHD','DE0006289499','Bundesanleihen mittel','anleihe','Deutschland, rund 5–10 J.',20,'eu',null),
  ('EXX6','DE000A0D8Q31','Bundesanleihen lang','anleihe','Deutschland, ab 10 J.',20,'eu',null),
- ('DBXN','LU0290355717','Euro-Staatsanleihen','anleihe','Eurozone, alle Laufzeiten',20,'eu',null),
- ('DBXP','LU0290356871','Euro-Staatsanleihen kurz','anleihe','Eurozone, 1–3 J.',20,'eu',null),
- ('DBXG','LU0290357846','Euro-Staatsanleihen sehr lang','anleihe','Eurozone, ab 25 J.',20,'eu',null),
+ ('EUNH','IE00B4WXJJ64','Euro-Staatsanleihen','anleihe','Eurozone, alle Laufzeiten',20,'eu',null),
+ ('IBCA','IE00B14X4Q57','Euro-Staatsanleihen kurz','anleihe','Eurozone, 1–3 J.',20,'eu',null),
+ ('IBCL','IE00B1FZS913','Euro-Staatsanleihen lang','anleihe','Eurozone, 15–30 J.',20,'eu',null),
  ('XEIN','LU0290358224','Inflationsindexierte Euro-Anleihen','anleihe','Eurozone, Linker',20,'eu',null),
  ('IS0M','IE00B7LW6Y90','Italienische Staatsanleihen','anleihe','Italien, alle Laufzeiten',20,'eu',null),
  ('IUSU','IE00B14X4S71','US-Treasuries 1–3 Jahre','anleihe','USA, kurz',20,'eu',null),
@@ -248,6 +252,28 @@ select l.*, cat = 'waehrung', row_number() over () from (values
 ) as l (id, feed, name, cat, sub, max_lev, src, ref)
 on conflict (id) do update set feed = excluded.feed, invert = excluded.invert, name = excluded.name, cat = excluded.cat,
   sub = excluded.sub, max_lev = excluded.max_lev, src = excluded.src, ref = excluded.ref, sort = excluded.sort, active = true;
+
+-- Künstliche Ausschüttungen: Kürzel, Prozent pro Jahr, Abstand in Monaten. Grobe, von Hand gesetzte Werte.
+-- Nur für Fonds, die auch in echt ausschütten: Bei thesaurierenden steckt der Ertrag schon im Kurs und würde doppelt zählen.
+update game.instruments set yield = 0;
+update game.instruments i set yield = a.pct / 100, pay_months = a.m from (values
+  ('EXHB',2.2,1), ('EXHA',1.8,1), ('EXHD',2.2,1), ('EXX6',2.0,1), ('EUNH',2.5,1), ('IBCA',2.2,1),
+  ('IBCL',3.9,1), ('IS0M',3.2,1), ('IUSU',3.9,1), ('IUSM',3.9,1), ('IS04',4.4,1), ('IUS7',5.5,1),
+  ('AAPL',0.4,3), ('MSFT',0.8,3), ('GOOGL',0.3,3), ('META',0.3,3), ('AVGO',0.7,3), ('ORCL',1.7,3),
+  ('CRM',1.1,3), ('JPM',2.0,3), ('GS',2.0,3), ('V',0.6,3), ('LLY',0.5,3), ('JNJ',2.1,3),
+  ('PFE',6.5,3), ('UNH',2.5,3), ('XOM',2.6,3), ('CAT',1.0,3), ('WMT',0.8,3), ('COST',0.5,3),
+  ('KO',2.2,3), ('MCD',2.6,3), ('DIS',1.1,3), ('SAP',1.3,3), ('SIE',2.0,3), ('ALV',3.5,3),
+  ('MUV2',3.5,3), ('DTE',3.4,3), ('IFX',0.7,3), ('BMW',6.0,3), ('MBG',7.0,3), ('VOW3',7.0,3),
+  ('P911',2.0,3), ('BAS',4.5,3), ('DBK',3.0,3), ('CBK',2.5,3), ('DHL',3.2,3), ('LHA',3.5,3),
+  ('EOAN',3.0,3), ('RWE',2.0,3), ('EBS',3.0,3), ('OMV',6.0,3), ('VOE',2.0,3), ('VER',4.0,3),
+  ('ASML',0.6,3), ('AIR',1.5,3), ('MC',3.5,3), ('OR',1.6,3), ('TTE',4.7,3), ('NOVO',4.5,3),
+  ('NESN',3.5,3), ('NOVN',2.8,3), ('UBSG',2.2,3), ('SHEL',3.3,3), ('AZN',1.7,3), ('HSBA',5.0,3),
+  ('SAN',2.2,3), ('ITX',2.8,3), ('ENEL',4.7,3), ('RACE',0.9,3), ('UCG',4.0,3), ('TSM',1.0,3),
+  ('BABA',1.5,3), ('TM',3.0,3), ('SONY',0.6,3)
+) as a (id, pct, m) where i.id = a.id;
+-- Schon geplante Käufe der drei ausgetauschten Fonds umhängen
+update game.orders o set instrument = m.neu from (values ('DBXN','EUNH'), ('DBXP','IBCA'), ('DBXG','IBCL')) as m (alt, neu)
+  where o.instrument = m.alt and o.kind = 'open';
 
 -- ============================================================================
 --  Kurse
@@ -292,17 +318,18 @@ begin
   return n || ' Positionen angepasst';
 end $$;
 
--- Dividende in Euro je Stück für alle offenen Positionen. select game.dividende('ALV', 17.10);
+-- Gegen Tricks am echten Dividendentag: belastet Shorts der letzten 14 Tage mit der echten Dividende (Euro je Stück).
+-- Alle anderen sind über die künstliche Ausschüttung abgedeckt. select game.dividende('ALV', 17.10);
 create or replace function game.dividende(p_id text, p_eur double precision) returns text
 language plpgsql set search_path = game, pg_temp as $$
 declare p record; n int := 0;
 begin
   if p_eur is null or not (p_eur > 0) or p_eur > (select eur * 0.3 from quotes where id = p_id) then raise exception 'Betrag unplausibel'; end if;
-  for p in update positions set income = income + side * qty * p_eur where instrument = p_id returning * loop
-    insert into trades(player_id, ts, kind, instrument, side, leverage, amount) values (p.player_id, t(), 'dividende', p_id, p.side, p.leverage, p.side * p.qty * p_eur);
+  for p in update positions set income = income - qty * p_eur where instrument = p_id and side = -1 and opened_at > t() - interval '14 days' returning * loop
+    insert into trades(player_id, ts, kind, instrument, side, leverage, amount) values (p.player_id, t(), 'dividende', p_id, p.side, p.leverage, -p.qty * p_eur);
     n := n + 1;
   end loop;
-  return n || ' Positionen';
+  return n || ' Short-Positionen belastet';
 end $$;
 
 -- Einen angehaltenen Kurs als echt bestätigen. select game.kurs_ok('NVDA');
@@ -397,9 +424,14 @@ create or replace function game.fin(p game.positions) returns double precision l
          case when p.side = 1 then (p.leverage - 1) * s.fin_rate else p.leverage * s.short_fee end
   from game.settings s $$;
 
+-- Seit der letzten Zahlung aufgelaufene Ausschüttung (wie Stückzinsen). Long bekommt sie, short zahlt sie.
+create or replace function game.accrued(p game.positions, p_eur double precision) returns double precision language sql stable as $$
+  select p.side * p.qty * p_eur * i.yield * game.years(coalesce(p.paid_at, p.opened_at), least(game.t(), s.end_at))
+  from game.instruments i, game.settings s where i.id = p.instrument $$;
+
 -- Aktueller Wert einer Position in Euro. Nie unter null: mehr als der Einsatz kann nicht verloren gehen.
 create or replace function game.equity(p game.positions, p_eur double precision) returns double precision language sql stable as
-$$ select greatest(0, p.stake + p.side * p.qty * (p_eur - p.entry) + p.income - game.fin(p)) $$;
+$$ select greatest(0, p.stake + p.side * p.qty * (p_eur - p.entry) + p.income - game.fin(p) + game.accrued(p, p_eur)) $$;
 
 create or replace function game.settle_cash(p_player int) returns void
 language plpgsql set search_path = game, pg_temp as $$
@@ -456,10 +488,32 @@ begin
   if f = 1 then
     delete from positions where id = p.id;
   else
-    update positions set stake = stake * (1 - f), qty = qty * (1 - f), income = income * (1 - f) where id = p.id;
+    update positions set stake = stake * (1 - f), qty = qty * (1 - f), income = income * (1 - f), paid = paid * (1 - f) where id = p.id;
     delete from orders where position_id = p.id;
   end if;
   return v - fee;
+end $$;
+
+-- Zahlt fällige Ausschüttungen eines Spielers aus, jeweils zum Monats- oder Quartalsbeginn
+create or replace function game.pay_out(p_player int) returns void
+language plpgsql set search_path = game, pg_temp as $$
+declare x record; a double precision; zone constant text := 'Europe/Berlin';
+begin
+  for x in select p as pos, q.eur, i.cat from positions p join quotes q on q.id = p.instrument join instruments i on i.id = p.instrument
+           where p.player_id = p_player and i.yield > 0 and q.eur is not null and q.hold_since is null
+             and coalesce(p.paid_at, p.opened_at) < date_trunc(case when i.pay_months = 1 then 'month' else 'quarter' end, t(), zone) loop
+    a := accrued(x.pos, x.eur);
+    if (x.pos).side = 1 then
+      a := least(a, equity(x.pos, x.eur));
+      perform settle_cash(p_player);
+      update players set cash = cash + a where id = p_player;
+      update positions set paid = paid + a, paid_at = t() where id = (x.pos).id;
+    else
+      update positions set income = income + a, paid = paid + a, paid_at = t() where id = (x.pos).id;
+    end if;
+    insert into trades(player_id, ts, kind, instrument, side, leverage, amount)
+      values (p_player, t(), case when x.cat = 'anleihe' then 'zins' else 'dividende' end, (x.pos).instrument, (x.pos).side, (x.pos).leverage, a);
+  end loop;
 end $$;
 
 -- Läuft jede Minute: Kurse holen, Orders ausführen, Stops prüfen, Verlauf speichern
@@ -511,6 +565,7 @@ begin
         perform settle_cash(pl);
         insert into snapshots values (pl, s.end_at, total(pl)) on conflict (player_id, ts) do update set total = excluded.total;
       else
+        perform pay_out(pl);
         insert into snapshots select pl, h, total(pl) where h > greatest(s.start_at, (select created_at from players where id = pl)) on conflict do nothing;
       end if;
     exception when others then
@@ -560,7 +615,7 @@ create or replace function game.portfolio(p_player int, p_private boolean) retur
     'pin', pl.pin_hash is not null,
     'positions', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'i', p.instrument, 'side', p.side, 'lev', p.leverage,
         'stake', p.stake, 'qty', p.qty, 'entry', p.entry, 'eur', q.eur, 'value', game.equity(p, q.eur), 'income', p.income,
-        'fin', game.fin(p), 'sl', p.sl, 'tp', p.tp, 'at', game.ep(p.opened_at),
+        'fin', game.fin(p), 'acc', game.accrued(p, q.eur), 'paid', p.paid, 'sl', p.sl, 'tp', p.tp, 'at', game.ep(p.opened_at),
         'closing', exists (select 1 from game.orders o where o.position_id = p.id)) order by game.equity(p, q.eur) desc, p.id)
       from game.positions p join game.quotes q on q.id = p.instrument where p.player_id = pl.id), '[]'),
     'orders', case when p_private then coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'kind', o.kind, 'i', o.instrument, 'side', o.side,
@@ -594,7 +649,7 @@ create or replace function public.bs_market() returns jsonb
 language sql stable security definer set search_path = game, pg_temp as $$
   select coalesce(jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name, 'cat', i.cat, 'sub', i.sub, 'lev', i.max_lev,
     'p', q.price, 'v', q.prev, 'c', q.currency, 'e', q.eur, 't', ep(q.market_time), 'o', is_live(q),
-    'd', q.market_time > t() - interval '35 minutes', 'h', q.hold_since is not null, 'a', i.active) order by i.sort), '[]')
+    'd', q.market_time > t() - interval '35 minutes', 'h', q.hold_since is not null, 'a', i.active, 'y', i.yield, 'm', i.pay_months) order by i.sort), '[]')
   from instruments i join quotes q on q.id = i.id where q.eur is not null $$;
 
 create or replace function public.bs_join(p_name text, p_pin text default '', p_code text default '') returns jsonb
