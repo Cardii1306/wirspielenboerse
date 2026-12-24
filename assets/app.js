@@ -446,7 +446,7 @@ function vRules() {
       P("Inflationsanleihen und Index-Fonds schütten nicht aus, weil sie Erträge wieder anlegen. Das steckt schon im Kurs. Aktiensplits werden verrechnet, Steuern gibt es nicht."),
       P("Staatsanleihen, Indizes und Rohstoffe handelst du über börsengehandelte Fonds. Fonds auf Öl, Gas und Agrarrohstoffe halten Terminkontrakte, die laufend erneuert werden. Ihr Kurs kann deshalb spürbar vom Rohstoffpreis abweichen."),
     P(h("span", { class: "mute" }, "Kursdaten ohne Gewähr.")),
-    h("p", { style: "margin-top:38px;font-weight:550" }, "Ganz liebe Grüße, frohe Weihnachten und viel Spaß!")) };
+    h("p", { style: "margin-top:38px;font-weight:550" }, "Ganz liebe Grüße, frohe Weihnachten und viel Spaß!", h("br"), "Dennis")) };
 }
 
 /* ---------- Verwaltung ---------- */
