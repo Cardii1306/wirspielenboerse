@@ -120,7 +120,7 @@ create table if not exists game.log (id bigserial primary key, ts timestamptz no
 -- ---------------------------------------------------------------- Wertpapiere
 -- Neue Werte: Zeile ergänzen (Kürzel, ISIN, Name, Kategorie, Unterzeile, max. Hebel, 'eu', null) und Datei erneut ausführen.
 -- Aus der Liste gestrichene Werte sind nicht mehr kaufbar, bestehende Positionen laufen weiter.
-update game.instruments set active = false;
+update game.instruments set active = false where true;
 insert into game.instruments (id, feed, name, cat, sub, max_lev, src, ref, invert, sort)
 select l.*, cat = 'waehrung', row_number() over () from (values
  ('USD','ZEURZUSD','US-Dollar','waehrung','USD in Euro',30,'kraken',null::double precision),
@@ -270,7 +270,7 @@ on conflict (id) do update set feed = excluded.feed, invert = excluded.invert, n
 
 -- Künstliche Ausschüttungen: Kürzel, Prozent pro Jahr, Abstand in Monaten. Grobe, von Hand gesetzte Werte.
 -- Nur für Fonds, die auch in echt ausschütten: Bei thesaurierenden steckt der Ertrag schon im Kurs und würde doppelt zählen.
-update game.instruments set yield = 0;
+update game.instruments set yield = 0 where true;
 update game.instruments i set yield = a.pct / 100, pay_months = a.m from (values
   ('EXHB',2.2,1), ('EXHA',1.8,1), ('EXHD',2.2,1), ('EXX6',2.0,1), ('EUNH',2.5,1), ('IBCA',2.2,1),
   ('IBCL',3.9,1), ('IS0M',3.2,1), ('IUSU',3.9,1), ('IUSM',3.9,1), ('IS04',4.4,1), ('IUS7',5.5,1),
@@ -583,7 +583,7 @@ begin
   if s.ended then return 'Spiel beendet'; end if;
   n := refresh_quotes();
   now_ := t();
-  update settings set last_tick = now_;
+  update settings set last_tick = now_ where only_row;
   if now_ < s.start_at then return n || ' Kurse geladen, Spiel startet am ' || to_char(s.start_at at time zone 'Europe/Berlin', 'DD.MM.YYYY'); end if;
 
   -- Vergleichsindex: kauft zum ersten Kurs nach Spielstart
@@ -633,7 +633,7 @@ begin
   b := bench_total();
   if now_ >= s.end_at then
     insert into snapshots values (0, s.end_at, b) on conflict do nothing;
-    if not exists (select 1 from positions) then update settings set ended = true; end if;
+    if not exists (select 1 from positions) then update settings set ended = true where only_row; end if;
   elsif h > s.start_at then
     insert into snapshots values (0, h, b) on conflict do nothing;
   end if;
@@ -935,8 +935,8 @@ create or replace function game.admin_passwort(p text) returns text language plp
 declare z text := gen_random_uuid()::text;
 begin
   if char_length(coalesce(p, '')) < 10 then raise exception 'Das Passwort braucht mindestens 10 Zeichen.'; end if;
-  update admin set salt = z, pw_hash = hash(z || ':' || p), fails = 0, locked_until = null;
-  delete from admin_sessions;
+  update admin set salt = z, pw_hash = hash(z || ':' || p), fails = 0, locked_until = null where only_row;
+  delete from admin_sessions where true;
   return 'Admin-Passwort gesetzt';
 end $$;
 
@@ -951,10 +951,10 @@ begin
   if a.pw_hash is null then return err('Es ist noch kein Admin-Passwort gesetzt. Führe im SQL Editor aus: select game.admin_passwort(''dein Passwort'');'); end if;
   if a.locked_until > now() then return err('Zu viele falsche Versuche. Warte ein paar Minuten.'); end if;
   if a.pw_hash <> hash(a.salt || ':' || coalesce(p_password, '')) then
-    update admin set fails = case when fails >= 9 then 0 else fails + 1 end, locked_until = case when fails >= 9 then now() + interval '5 minutes' end;
+    update admin set fails = case when fails >= 9 then 0 else fails + 1 end, locked_until = case when fails >= 9 then now() + interval '5 minutes' end where only_row;
     return err('Das Passwort stimmt nicht.');
   end if;
-  update admin set fails = 0, locked_until = null;
+  update admin set fails = 0, locked_until = null where only_row;
   delete from admin_sessions where expires_at < now();
   tok := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
   insert into admin_sessions values (hash(tok), now() + interval '7 days');
@@ -1008,7 +1008,7 @@ begin
     update settings set invite_code = trim(coalesce(p->>'invite_code', invite_code)), max_players = coalesce((p->>'max_players')::int, max_players),
       cash_rate = coalesce((p->>'cash_rate')::double precision, cash_rate), fin_rate = coalesce((p->>'fin_rate')::double precision, fin_rate),
       short_fee = coalesce((p->>'short_fee')::double precision, short_fee), order_fee = coalesce((p->>'order_fee')::double precision, order_fee),
-      spread = coalesce((p->>'spread')::double precision, spread), min_stake = coalesce((p->>'min_stake')::double precision, min_stake);
+      spread = coalesce((p->>'spread')::double precision, spread), min_stake = coalesce((p->>'min_stake')::double precision, min_stake) where only_row;
     m := 'Einstellungen geändert';
   when 'player_pin' then
     update players set pin_hash = null, pin_salt = null, fails = 0, locked_until = null where id = pl.id;
@@ -1063,7 +1063,7 @@ do $$ declare f text; begin
 end $$;
 notify pgrst, 'reload schema';
 
-delete from game.chart_cache;
+delete from game.chart_cache where true;
 
 -- ---------------------------------------------------------------- Zeitsteuerung
 select cron.schedule('boersenspiel-tick', '* * * * *', 'select game.tick()');
