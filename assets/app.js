@@ -242,7 +242,7 @@ function vWelcome() {
   };
   const cd = build ? countdown() : null, race = raceBlock(false);
   const el = h("div", { class: "cols" }, h("div", { class: "stack" },
-    h("div", {}, h("h1", {}, `${F0.format(S.cfg.cash)} € Spielgeld, ein Jahr Zeit. Schlägst du den Markt?`),
+    h("div", {}, h("h1", {}, `${F0.format(S.cfg.cash)} € Spielgeld, ein Jahr Zeit. Viel Spaß!`),
       h("p", { class: "mute", style: "margin-top:16px;max-width:52ch;font-size:18px" }, build ? "Stell bis zum Spielstart dein Portfolio zusammen: Aktien, Staatsanleihen, Rohstoffe, Krypto. Long oder short, auf Wunsch mit Hebel." : S.phase === "spiel" ? `Das Spiel läuft bis ${date(S.end - 1)}. Einsteigen geht noch.` : "Das Spiel ist beendet. So ist es ausgegangen."), cd && cd.el), race.el),
     h("div", { class: "side stack" }, S.phase !== "ende" && form,
       S.players.length > 0 && h("div", {}, h("h2", {}, "Schon dabei?"), h("p", { class: "mute" }, "Tippe auf deinen Namen."), h("div", { class: "people" }, [...S.players].sort((a, b) => a.name.localeCompare(b.name, "de")).map(p => h("button", { type: "button", onclick: () => login(p) }, p.name))))));
