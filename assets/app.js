@@ -445,7 +445,7 @@ function vRules() {
       P("Der Ertrag läuft täglich auf und wird zum Ersten des Monats oder Quartals deinem Guthaben gutgeschrieben. Verkaufst du vorher, bekommst du den Anteil bis dahin. Mit Hebel gilt er für das ganze Volumen, bei Short zahlst du ihn."),
       P("Inflationsanleihen und Index-Fonds schütten nicht aus, weil sie Erträge wieder anlegen. Das steckt schon im Kurs. Aktiensplits werden verrechnet, Steuern gibt es nicht."),
       P("Staatsanleihen, Indizes und Rohstoffe handelst du über börsengehandelte Fonds. Fonds auf Öl, Gas und Agrarrohstoffe halten Terminkontrakte, die laufend erneuert werden. Ihr Kurs kann deshalb spürbar vom Rohstoffpreis abweichen."),
-    P(h("span", { class: "mute" }, "Kursdaten ohne Gewähr. Data by Sparcero, Krypto und Währungen von Kraken."))) };
+    P(h("span", { class: "mute" }, "Kursdaten ohne Gewähr."))) };
 }
 
 /* ---------- Verwaltung ---------- */
