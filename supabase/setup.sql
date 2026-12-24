@@ -73,6 +73,12 @@ create table if not exists game.sessions (
   token_hash text primary key, player_id int not null references game.players(id) on delete cascade,
   created_at timestamptz not null default now()
 );
+create table if not exists game.plans (        -- Sparpläne
+  id bigserial primary key, player_id int not null references game.players(id) on delete cascade,
+  instrument text not null references game.instruments(id), amount double precision not null,
+  every text not null check (every in ('woche','zweimal','monat')), next_at timestamptz not null, created_at timestamptz not null
+);
+create index if not exists plans_player on game.plans(player_id);
 create table if not exists game.positions (
   id bigserial primary key, player_id int not null references game.players(id) on delete cascade,
   instrument text not null references game.instruments(id),
@@ -93,6 +99,8 @@ create table if not exists game.orders (
   position_id bigint references game.positions(id) on delete cascade,
   fraction double precision, free boolean not null default false, created_at timestamptz not null
 );
+alter table game.positions add column if not exists plan_id bigint references game.plans(id) on delete set null;
+alter table game.orders add column if not exists plan_id bigint references game.plans(id) on delete cascade;
 create index if not exists orders_player on game.orders(player_id);
 create table if not exists game.trades (
   id bigserial primary key, player_id int not null references game.players(id) on delete cascade,
@@ -465,10 +473,25 @@ create or replace function game.is_live(q game.quotes) returns boolean language 
 
 create or replace function game.fill_open(o game.orders, p_eur double precision) returns void
 language plpgsql set search_path = game, pg_temp as $$
-declare px double precision; s settings;
+declare px double precision; s settings; p positions; n double precision;
 begin
   select * into s from settings;
   px := p_eur * (1 + case when o.free then 0 else o.side * s.spread end);
+  if o.plan_id is not null then
+    insert into trades(player_id, ts, kind, instrument, side, leverage, amount, price) values (o.player_id, t(), 'sparplan', o.instrument, 1, 1, o.stake, px);
+    delete from orders where id = o.id;
+    select * into p from positions where plan_id = o.plan_id order by id limit 1 for update;
+    n := o.stake / px;
+    if found then
+      -- Aufstocken: Durchschnittskurs bilden, bereits aufgelaufene Ausschüttung bleibt genau erhalten
+      update positions set stake = stake + o.stake, qty = qty + n, entry = (stake + o.stake) / (qty + n),
+        paid_at = t() - (t() - coalesce(paid_at, opened_at)) * (qty / (qty + n)) where id = p.id;
+    else
+      insert into positions(player_id, instrument, side, leverage, stake, qty, entry, opened_at, plan_id)
+        values (o.player_id, o.instrument, 1, 1, o.stake, n, px, t(), o.plan_id);
+    end if;
+    return;
+  end if;
   insert into positions(player_id, instrument, side, leverage, stake, qty, entry, sl, tp, opened_at)
     values (o.player_id, o.instrument, o.side, o.leverage, o.stake, o.stake * o.leverage / px, px, o.sl, o.tp, t());
   insert into trades(player_id, ts, kind, instrument, side, leverage, amount, price)
@@ -523,6 +546,33 @@ begin
   end loop;
 end $$;
 
+-- Nächster Termin eines Sparplans, jeweils 10 Uhr: montags, am 1. und 15. oder am 1. des Monats
+create or replace function game.next_run(p_every text, p_after timestamptz) returns timestamptz language sql stable as $$
+  select min(x) from (
+    select ((p_after at time zone 'Europe/Berlin')::date + d + time '10:00') at time zone 'Europe/Berlin' x,
+           (p_after at time zone 'Europe/Berlin')::date + d tag from generate_series(0, 40) d) y
+  where x > p_after and case p_every when 'woche' then extract(isodow from tag) = 1
+    when 'zweimal' then extract(day from tag) in (1, 15) else extract(day from tag) = 1 end $$;
+
+-- Fällige Sparpläne eines Spielers: legt gebührenfreie Orders an, ausgeführt zum nächsten Kurs
+create or replace function game.run_plans(p_player int) returns void
+language plpgsql set search_path = game, pg_temp as $$
+declare x plans; c double precision;
+begin
+  for x in select * from plans where player_id = p_player and next_at <= t() order by id loop
+    perform settle_cash(p_player);
+    select cash into c from players where id = p_player;
+    if c >= x.amount and exists (select 1 from instruments i join quotes q on q.id = i.id where i.id = x.instrument and i.active) then
+      update players set cash = cash - x.amount where id = p_player;
+      insert into orders(player_id, kind, instrument, side, leverage, stake, free, created_at, plan_id)
+        values (p_player, 'open', x.instrument, 1, 1, x.amount, true, t(), x.id);
+    else
+      insert into trades(player_id, ts, kind, instrument, amount) values (p_player, t(), 'sparplan_aus', x.instrument, x.amount);
+    end if;
+    update plans set next_at = next_run(x.every, t()) where id = x.id;
+  end loop;
+end $$;
+
 -- Läuft jede Minute: Kurse holen, Orders ausführen, Stops prüfen, Verlauf speichern
 create or replace function game.tick() returns text
 language plpgsql set search_path = game, extensions, pg_temp as $$
@@ -550,6 +600,7 @@ begin
       insert into snapshots select id, greatest(created_at, s.start_at), s.start_cash from players where id = pl
         on conflict do nothing;
       if now_ < s.end_at then
+        perform run_plans(pl);
         for o in select o1 as ord, q.eur from orders o1 join quotes q on q.id = o1.instrument
                  where o1.player_id = pl and q.eur is not null and q.hold_since is null
                    and q.market_time > greatest(o1.created_at, s.start_at) order by o1.id loop
@@ -622,13 +673,15 @@ create or replace function game.portfolio(p_player int, p_private boolean) retur
     'pin', pl.pin_hash is not null,
     'positions', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'i', p.instrument, 'side', p.side, 'lev', p.leverage,
         'stake', p.stake, 'qty', p.qty, 'entry', p.entry, 'eur', q.eur, 'value', game.equity(p, q.eur), 'income', p.income,
-        'fin', game.fin(p), 'acc', game.accrued(p, q.eur), 'paid', p.paid, 'sl', p.sl, 'tp', p.tp, 'at', game.ep(p.opened_at),
+        'fin', game.fin(p), 'acc', game.accrued(p, q.eur), 'paid', p.paid, 'plan', p.plan_id is not null, 'sl', p.sl, 'tp', p.tp, 'at', game.ep(p.opened_at),
         'closing', exists (select 1 from game.orders o where o.position_id = p.id)) order by game.equity(p, q.eur) desc, p.id)
       from game.positions p join game.quotes q on q.id = p.instrument where p.player_id = pl.id), '[]'),
     'orders', case when p_private then coalesce((select jsonb_agg(jsonb_build_object('id', o.id, 'kind', o.kind, 'i', o.instrument, 'side', o.side,
-        'lev', o.leverage, 'stake', o.stake, 'sl', o.sl, 'tp', o.tp, 'pos', o.position_id, 'fraction', o.fraction,
+        'lev', o.leverage, 'stake', o.stake, 'sl', o.sl, 'tp', o.tp, 'pos', o.position_id, 'fraction', o.fraction, 'plan', o.plan_id is not null,
         'at', game.ep(o.created_at)) order by o.stake desc, o.id)
-      from game.orders o where o.player_id = pl.id), '[]') else '[]'::jsonb end)
+      from game.orders o where o.player_id = pl.id), '[]') else '[]'::jsonb end,
+    'plans', case when p_private then coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'i', x.instrument, 'amount', x.amount,
+        'every', x.every, 'next', game.ep(x.next_at)) order by x.id) from game.plans x where x.player_id = pl.id), '[]') else '[]'::jsonb end)
   from game.players pl, game.settings s where pl.id = p_player $$;
 
 -- ============================================================================
@@ -640,6 +693,7 @@ language sql stable security definer set search_path = game, pg_temp as $$
     'tick', ep(s.last_tick), 'code', s.invite_code <> '',
     'cfg', jsonb_build_object('cash', s.start_cash, 'cashRate', s.cash_rate, 'finRate', s.fin_rate, 'shortFee', s.short_fee,
        'fee', s.order_fee, 'spread', s.spread, 'minStake', s.min_stake, 'age', extract(epoch from s.max_quote_age) / 60),
+    'runs', (select jsonb_object_agg(e, ep(next_run(e, greatest(t(), s.start_at)))) from unnest(array['woche','zweimal','monat']) e),
     'bench', jsonb_build_object('name', (select name from instruments where id = s.benchmark), 'total', bench_total()),
     'players', coalesce((select jsonb_agg(jsonb_build_object('id', x.id, 'name', x.name, 'total', x.total, 'pin', x.pin,
          'planned', x.planned, 'day', x.total / nullif(x.base, 0) - 1) order by x.total desc, x.id)
@@ -777,6 +831,45 @@ begin
   update positions set sl = p_sl, tp = p_tp where id = p_position and player_id = pid;
   if not found then return err('Diese Position gibt es nicht mehr.'); end if;
   return '{"status":"done"}';
+end $$;
+
+-- Sparplan anlegen (p_id leer) oder ändern
+create or replace function public.bs_plan_save(p_token text, p_instrument text, p_amount double precision, p_every text, p_id bigint default null) returns jsonb
+language plpgsql security definer set search_path = game, pg_temp as $$
+declare pid int := me(p_token); s settings; a double precision;
+begin
+  if pid is null then return err('Bitte melde dich neu an.'); end if;
+  if phase() = 'ende' then return err('Das Spiel ist beendet.'); end if;
+  select * into s from settings;
+  if p_amount is null or p_amount = 'NaN' or not (p_amount between 10 and s.start_cash) then return err('Der Betrag muss zwischen 10 € und dem Startguthaben liegen.'); end if;
+  if p_every is null or p_every not in ('woche','zweimal','monat') then return err('Wähle, wie oft gekauft werden soll.'); end if;
+  a := floor(p_amount * 100 + 1e-6) / 100;
+  perform 1 from players where id = pid for update;
+  if p_id is not null then
+    update plans set amount = a, next_at = case when every = p_every then next_at else next_run(p_every, greatest(t(), s.start_at)) end, every = p_every
+      where id = p_id and player_id = pid;
+    if not found then return err('Diesen Sparplan gibt es nicht mehr.'); end if;
+    return '{"status":"saved"}';
+  end if;
+  if not exists (select 1 from instruments i join quotes q on q.id = i.id where i.id = p_instrument and i.active) then return err('Dieser Wert ist gerade nicht handelbar.'); end if;
+  if (select count(*) from plans where player_id = pid) >= 20 then return err('Mehr als 20 Sparpläne sind nicht möglich.'); end if;
+  insert into plans(player_id, instrument, amount, every, next_at, created_at)
+    values (pid, p_instrument, a, p_every, next_run(p_every, greatest(t(), s.start_at)), t());
+  return '{"status":"created"}';
+end $$;
+
+create or replace function public.bs_plan_delete(p_token text, p_id bigint) returns jsonb
+language plpgsql security definer set search_path = game, pg_temp as $$
+declare pid int := me(p_token); z double precision;
+begin
+  if pid is null then return err('Bitte melde dich neu an.'); end if;
+  perform settle_cash(pid);
+  if not exists (select 1 from plans where id = p_id and player_id = pid) then return err('Diesen Sparplan gibt es nicht mehr.'); end if;
+  -- schon angelegte, noch nicht ausgeführte Käufe werden zurückgebucht
+  select coalesce(sum(stake + fee), 0) into z from orders where plan_id = p_id;
+  update players set cash = cash + z where id = pid;
+  delete from plans where id = p_id;
+  return '{"status":"deleted"}';
 end $$;
 
 create or replace function public.bs_player(p_player int) returns jsonb

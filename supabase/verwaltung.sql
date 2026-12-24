@@ -38,5 +38,5 @@ update game.instruments set yield = 0.04 where id = 'ALV';
 update game.instruments set max_lev = 5 where cat = 'aktie';
 
 -- ALLES löschen und von vorn beginnen: Spieler, Portfolios, Verlauf
-truncate game.players, game.sessions, game.positions, game.orders, game.trades, game.snapshots restart identity;
+truncate game.players, game.sessions, game.positions, game.orders, game.plans, game.trades, game.snapshots restart identity;
 update game.settings set ended = false, bench_entry = null;

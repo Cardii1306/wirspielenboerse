@@ -167,17 +167,45 @@ function marketRow(i) {
 }
 function posRow(p, mine) {
   const i = I[p.i] || { id: p.i, name: p.i }, r = p.value / p.stake - 1;
-  const kids = [badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, sideText(p.side, p.lev) + (p.closing ? ", Verkauf wartet auf Kurs" : ""))),
+  const kids = [badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, (p.plan ? "Sparplan" : sideText(p.side, p.lev)) + (p.closing ? ", Verkauf wartet auf Kurs" : ""))),
     h("div", { class: "r" }, h("div", { class: "t" }, eur(p.value)), h("div", { class: "small " + tone(r) }, pct(r)))];
   return h("li", {}, mine ? h("button", { class: "row", onclick: () => positionDialog(p.id) }, kids) : h("a", { class: "row", href: "#/w/" + p.i }, kids));
 }
 function orderRow(o) {
   const i = I[o.i] || { id: o.i, name: o.i }, open = o.kind === "open";
   return h("li", {}, h("div", { class: "row" }, badge(i),
-    h("div", {}, h("a", { class: "t", href: "#/w/" + o.i, style: "text-decoration:none;display:block" }, i.name), h("div", { class: "s" }, open ? sideText(o.side, o.lev) : "Verkauf " + plainPct(o.fraction))),
+    h("div", {}, h("a", { class: "t", href: "#/w/" + o.i, style: "text-decoration:none;display:block" }, i.name), h("div", { class: "s" }, o.plan ? "Sparplan" : open ? sideText(o.side, o.lev) : "Verkauf " + plainPct(o.fraction))),
     h("div", { class: "r" }, open && h("div", { class: "t" }, eur(o.stake)),
       h("button", { class: "x", onclick: async e => { const r = await act("bs_cancel", { p_token: store.token, p_order: o.id }, e.target); toast(r.error || (S.phase === "aufbau" ? i.name + " entfernt" : "Order gelöscht")); render(); } }, S.phase === "aufbau" ? "Entfernen" : "Order löschen"))));
 }
+function planRow(x, mine = true) {
+  const i = I[x.i] || { id: x.i, name: x.i }, kids = [badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, `${EVERY[x.every]}, nächster Kauf ${date(x.next, "d")}`)), h("div", { class: "r" }, h("div", { class: "t" }, eur(x.amount)))];
+  return h("li", {}, mine ? h("button", { class: "row", onclick: () => planDialog(x.id) }, kids) : h("div", { class: "row" }, kids));
+}
+// Eingaben für einen Sparplan, genutzt beim Anlegen und Ändern
+function planForm(instrument, plan, done) {
+  let every = plan ? plan.every : "monat"; const err = h("p", { class: "errline", role: "alert" }), info = h("dl", { class: "kv" }), go = h("button", { class: "btn" });
+  const amt = h("input", { id: "pamt", inputMode: "decimal", placeholder: "0", autocomplete: "off", value: plan ? nf(0, { maximumFractionDigits: 2 }).format(plan.amount) : "", oninput: () => calc() });
+  const calc = () => {
+    const v = num(amt.value) || 0, per = { woche: 52, zweimal: 24, monat: 12 }[every], n = v > 0 && me() ? Math.floor(me().cash / v) : 0;
+    const next = plan && plan.every === every ? plan.next : S.runs[every];
+    info.replaceChildren(...[["Nächster Kauf", date(next)], v > 0 && ["Im Jahr etwa", eur(v * per, 0)], v > 0 && me() && ["Freies Guthaben reicht für", n + (n === 1 ? " Kauf" : " Käufe")], ["Ordergebühr", "keine"]].filter(Boolean).map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b))));
+    go.textContent = !me() ? "Erst Namen eintragen" : plan ? "Änderung speichern" : "Sparplan anlegen"; go.disabled = !!me() && !(v > 0);
+  };
+  const el = h("form", { class: "form", onsubmit: async e => { e.preventDefault(); err.textContent = ""; if (!me()) { location.hash = "#/"; return; }
+    const x = await act("bs_plan_save", { p_token: store.token, p_instrument: instrument, p_amount: num(amt.value), p_every: every, p_id: plan ? plan.id : null }, go);
+    if (x.error) { err.textContent = x.error; return; } toast(plan ? "Sparplan geändert" : "Sparplan angelegt"); if (!plan) { amt.value = ""; calc(); } done && done(); } },
+    h("div", {}, h("label", { class: "small mute", htmlFor: "pamt", style: "font-weight:550" }, "Betrag pro Kauf"), h("div", { class: "inp xl" }, amt, h("span", {}, "€"))),
+    h("div", { class: "form" }, chips(Object.entries({ woche: "Wöchentlich", zweimal: "2× im Monat", monat: "Monatlich" }), every, v => { every = v; calc(); }, "fill")), info,
+    h("p", { class: "mute small" }, "Gekauft wird aus deinem freien Guthaben, ohne Hebel. Reicht es nicht, fällt der Kauf aus."), err, go);
+  calc(); return { el, calc };
+}
+function planDialog(id) {
+  const x = me().plans.find(p => p.id === id); if (!x) return; const i = I[x.i] || { name: x.i }, er = h("p", { class: "errline", role: "alert" });
+  openDialog("Sparplan " + i.name, planForm(x.i, x, () => { dlg.close(); render(); }).el, h("button", { type: "button", class: "btn soft", style: "margin-top:12px", onclick: async e => { const y = await act("bs_plan_delete", { p_token: store.token, p_id: id }, e.target); if (y.error) { er.textContent = y.error; return; } dlg.close(); toast("Sparplan gelöscht"); render(); } }, "Sparplan löschen"),
+    h("p", { class: "mute small", style: "margin-top:12px" }, "Was du schon gekauft hast, bleibt in deinem Portfolio."), er);
+}
+const plansBlock = m => m.plans.length > 0 && h("div", {}, h("div", { class: "head" }, h("h2", {}, "Sparpläne")), h("ul", { class: "list" }, m.plans.map(x => planRow(x))));
 const cashRow = m => h("li", {}, h("div", { class: "row" }, h("div", { class: "badge cash", "aria-hidden": "true" }, "€"),
   h("div", {}, h("div", { class: "t" }, "Guthaben"), h("div", { class: "s" }, S.phase === "aufbau" ? "Bringt ab Spielstart " + plainPct(S.cfg.cashRate) + " Zinsen im Jahr" : plainPct(S.cfg.cashRate) + " im Jahr, bisher " + eur(m.interest))),
   h("div", { class: "r" }, h("div", { class: "t" }, eur(m.cash)))));
@@ -270,7 +298,7 @@ function vPortfolio() {
       top.replaceChildren(h("h1", {}, m.orders.length ? "Dein Portfolio zum Start" : "Stell dein Portfolio zusammen"),
         h("p", { class: "mute", style: "margin-top:12px;max-width:56ch" }, "Bis zum Start kannst du alles umbauen, ohne Gebühren. Gekauft wird zum ersten Börsenkurs ab dem " + date(S.start) + "."), cd.el);
       body.replaceChildren(h("div", {}, h("div", { class: "head" }, h("h2", {}, "Aufteilung"), h("a", { class: "link", href: "#/markt" }, "Werte hinzufügen")),
-        allocation(m.orders.map(o => [o.i, o.stake]), m.cash), h("ul", { class: "list", style: "margin-top:18px" }, m.orders.map(orderRow), cashRow(m))));
+        allocation(m.orders.map(o => [o.i, o.stake]), m.cash), h("ul", { class: "list", style: "margin-top:18px" }, m.orders.map(orderRow), cashRow(m))), plansBlock(m) || "");
     } else {
       top.replaceChildren(h("div", { class: "big" }, eur(m.total)), h("p", { class: "sub" }, h("span", { class: tone(r) }, `${sEur(m.total - S.cfg.cash)} (${pct(r)})`), h("span", { class: "mute" }, S.phase === "ende" ? "  Endstand" : `  seit Spielstart, heute ${pct(mine.day || 0)}`)));
       c.set({ series: [{ id: 1, name: m.name, pts: pts(), color: r >= 0 ? "var(--up)" : "var(--down)", w: 2.5 }] });
@@ -279,7 +307,7 @@ function vPortfolio() {
         open.length > 0 && h("div", {}, h("div", { class: "head" }, h("h2", {}, "Wartet auf Börsenkurs"), h("span", { class: "mute small num" }, eur(m.reserved, 0))), h("ul", { class: "list" }, open.map(orderRow))) || "",
         h("div", {}, h("div", { class: "head" }, h("h2", {}, "Positionen"), S.phase === "spiel" && h("a", { class: "link", href: "#/markt" }, "Werte hinzufügen")),
           h("ul", { class: "list" }, m.positions.map(p => posRow(p, true)), m.orders.filter(o => o.kind === "close").map(orderRow), cashRow(m)),
-          m.positions.length > 0 && allocation(m.positions.map(p => [p.i, p.value]), m.cash + m.reserved)));
+          m.positions.length > 0 && allocation(m.positions.map(p => [p.i, p.value]), m.cash + m.reserved)), S.phase === "spiel" && plansBlock(m) || "");
     }
     const near = S.players.map((p, i) => ({ ...p, n: i + 1 })).filter(p => p.n <= 3 || Math.abs(p.n - rank) <= 1);
     side.replaceChildren(S.phase === "aufbau" ? raceBlock(false).el : h("div", {}, h("div", { class: "head" }, h("h2", {}, `Platz ${rank} von ${S.players.length}`), h("a", { class: "link", href: "#/rangliste" }, "Ganze Liste")),
@@ -293,7 +321,8 @@ function vPortfolio() {
   const el = h("div", { class: "cols" }, h("div", { class: "stack" }, h("div", {}, top, c && h("div", { style: "margin-top:24px" }, c.el, h("div", { style: "margin:10px 0 0 -14px" }, chips([[7, "1 Woche"], [30, "1 Monat"], [0, "Gesamt"]], 0, v => { days = v; update(); })))), body), side);
   update(); return { el, update };
 }
-const KIND = { eroeffnet: "Eröffnet", geschlossen: "Verkauft", "stop-loss": "Verlustgrenze erreicht", "take-profit": "Gewinnziel erreicht", totalverlust: "Totalverlust", spielende: "Spielende", dividende: "Dividende", zins: "Zinszahlung", split: "Aktiensplit", korrektur: "Korrektur durch Spielleiter" };
+const KIND = { eroeffnet: "Eröffnet", geschlossen: "Verkauft", "stop-loss": "Verlustgrenze erreicht", "take-profit": "Gewinnziel erreicht", totalverlust: "Totalverlust", spielende: "Spielende", dividende: "Dividende", zins: "Zinszahlung", split: "Aktiensplit", korrektur: "Korrektur durch Spielleiter", sparplan: "Sparplan", sparplan_aus: "Sparplan ausgelassen, zu wenig Guthaben" };
+const EVERY = { woche: "Jeden Montag", zweimal: "Am 1. und 15.", monat: "Am 1. des Monats" };
 function tradeRow(t) {
   const i = I[t.i] || { name: t.i || "Guthaben" };
   return h("li", {}, h("div", { class: "row", style: "grid-template-columns:minmax(0,1fr) auto" }, h("div", {}, h("div", { class: "t" }, (t.who ? t.who + ": " : "") + i.name), h("div", { class: "s" }, `${t.kind === "geschlossen" && t.side < 0 ? "Short geschlossen" : KIND[t.kind] || t.kind}, ${date(t.t, "dt")}`)),
@@ -370,17 +399,17 @@ function vInstrument(id) {
     stake.value = f.stake = ""; update(); } },
     h("div", {}, seg, hint), h("div", {}, h("div", { class: "between small mute", style: "font-weight:550" }, h("label", { htmlFor: "stake" }, "Einsatz"), cashLine), h("div", { class: "inp xl" }, stake, h("span", {}, "€")), parts),
     h("div", {}, h("div", { class: "between small mute", style: "font-weight:550" }, h("span", {}, "Hebel"), levOut), slider), more, sum, wait, err, go);
-  stake.id = "stake";
+  stake.id = "stake"; const pf = planForm(id, null, () => update()); pf.el.hidden = true;
   const update = () => {
     const i = I[id], ch = i.p / i.v - 1;
     top.replaceChildren(...[h("a", { class: "link", href: "#/markt" }, "Zurück zu den Märkten"), h("h1", { style: "margin-top:14px" }, i.name), h("p", { class: "mute", style: "margin-top:4px" }, `${i.sub}, ${i.id}`),
       h("p", { class: "big", style: "margin-top:20px" }, money(i.p, i.c)), h("p", { class: "sub" }, h("span", { class: tone(ch) }, pct(ch) + " heute"), i.c !== "EUR" && h("span", { class: "mute" }, "  " + money(i.e, "EUR"))),
       i.y > 0 && h("p", { class: "small", style: "margin-top:10px;font-weight:550" }, `Schüttet ${plainPct(i.y)} im Jahr aus, ${i.m === 1 ? "monatlich" : "vierteljährlich"}`),
       h("p", { class: "small mute", style: "margin-top:6px" }, h("span", { class: "live" + (i.d && !i.h ? " on" : "") }, `${i.h ? "Kurs angehalten, vermutlich Aktiensplit" : i.o ? "Echtzeitkurs" : i.d ? "15 Minuten verzögert" : "Börse geschlossen"}, Stand ${date(i.t, now() - i.t > 72000 ? "dt" : "time")}`))].filter(Boolean));
-    const m = me(), P = m ? m.positions.filter(p => p.i === id) : [], O = m ? m.orders.filter(o => o.i === id) : [];
-    mine.replaceChildren(...(P.length + O.length ? [h("div", { class: "head" }, h("h2", {}, S.phase === "aufbau" ? "Von dir eingeplant" : "Deine Positionen")), h("ul", { class: "list" }, P.map(p => posRow(p, true)), O.map(orderRow))] : [])); mine.hidden = !(P.length + O.length); calc();
+    const m = me(), P = m ? m.positions.filter(p => p.i === id) : [], O = m ? m.orders.filter(o => o.i === id) : [], L = m && S.phase !== "ende" ? m.plans.filter(x => x.i === id) : [];
+    mine.replaceChildren(...(P.length + O.length ? [h("div", { class: "head" }, h("h2", {}, S.phase === "aufbau" ? "Von dir eingeplant" : "Deine Positionen")), h("ul", { class: "list" }, P.map(p => posRow(p, true)), O.map(orderRow))] : []), ...(L.length ? [h("h2", { style: `margin:${P.length + O.length ? 36 : 0}px 0 10px` }, "Deine Sparpläne"), h("ul", { class: "list" }, L.map(x => planRow(x)))] : [])); mine.hidden = !(P.length + O.length + L.length); calc(); pf.calc();
   };
-  const el = h("div", { class: "cols" }, h("div", { class: "stack" }, h("div", {}, top, h("div", { style: "margin-top:22px" }, cbox), h("div", { style: "margin:10px 0 0 -14px" }, chips(RANGES, range, v => { range = v; loadChart(); }))), mine), h("div", { class: "side" }, S.phase !== "ende" && form));
+  const el = h("div", { class: "cols" }, h("div", { class: "stack" }, h("div", {}, top, h("div", { style: "margin-top:22px" }, cbox), h("div", { style: "margin:10px 0 0 -14px" }, chips(RANGES, range, v => { range = v; loadChart(); }))), mine), h("div", { class: "side" }, S.phase !== "ende" && h("div", {}, h("div", { style: "margin:0 0 18px -14px" }, chips([["order", "Einzelkauf"], ["plan", "Sparplan"]], "order", v => { form.hidden = v !== "order"; pf.el.hidden = v !== "plan"; })), form, pf.el)));
   update(); loadChart(); return { el, update };
 }
 
@@ -407,6 +436,7 @@ function vRules() {
       P("Die geplanten Käufe werden zum ersten Börsenkurs nach Spielstart ausgeführt: Krypto direkt an Neujahr, Aktien und Fonds am ersten Handelstag. Dafür fällt keine Gebühr an. Fremde Portfolios sind erst ab dem Start sichtbar."),
     H2("Long, short und Hebel"), P("Long gewinnt bei steigenden, short bei fallenden Kursen. Ein Hebel vervielfacht die Bewegung: Mit Hebel 5 werden aus 2 % Kursgewinn 10 % auf deinen Einsatz, umgekehrt genauso."),
       P("Jede Position haftet nur mit ihrem eigenen Einsatz. Ist er aufgebraucht, wird sie geschlossen und das Geld ist weg. Bei Hebel 5 passiert das nach etwa 20 % Kursbewegung gegen dich. Mehr als den Einsatz verlierst du nie."),
+    H2("Sparpläne"), P("Mit einem Sparplan kaufst du automatisch für einen festen Betrag: jeden Montag, am 1. und 15. oder am 1. des Monats, jeweils ab 10 Uhr zum nächsten Kurs. Das Geld kommt aus deinem freien Guthaben, Gebühr und Handelsspanne entfallen. Reicht das Guthaben nicht, fällt dieser Kauf aus und der Plan läuft weiter."),
     H2("Kosten und Zinsen"), L(`Jede Order kostet ${eur(c.fee)}. Dazu kommt eine Handelsspanne von ${plainPct(c.spread)} beim Kaufen und beim Verkaufen.`, `Freies Guthaben bringt ${plainPct(c.cashRate)} Zinsen im Jahr.`, `Bei Long mit Hebel zahlst du ${plainPct(c.finRate)} im Jahr auf das geliehene Geld, also auf alles über deinem Einsatz.`, `Bei Short zahlst du ${plainPct(c.shortFee)} Leihgebühr im Jahr auf das ganze Volumen.`),
     H2("Kurse"), P("Krypto und Währungen kommen in Echtzeit, Orders werden sofort ausgeführt. Alle anderen Kurse sind Handelskurse deutscher Börsen in Euro und treffen mit 15 Minuten Verzögerung ein."),
       P("Damit niemand mit Wissen aus den letzten 15 Minuten handelt, gilt für jede Order der erste Börsenkurs nach dem Moment, in dem du sie abschickst. Du erfährst ihn etwa 15 Minuten später. Nachts und am Wochenende wartet die Order auf die nächste Öffnung."),
@@ -444,7 +474,7 @@ function vAdmin() {
     const nm = field("Name", p.name), am = field("Guthaben ändern, minus zum Abziehen", "", "€", { placeholder: "0" }), del = field(`Zum Löschen den Namen „${p.name}“ eintippen`, "");
     openDialog(p.name, h("p", { class: "mute", style: "margin-top:-14px" }, `Dabei seit ${date(p.created)}, ${p.pin ? "mit PIN" : "ohne PIN"}${p.locked ? ", gerade gesperrt" : ""}, ${p.logins} ${p.logins === 1 ? "Anmeldung" : "Anmeldungen"}`),
       h("p", { class: "big", style: "font-size:38px;margin:14px 0 18px" }, eur(p.total)),
-      h("ul", { class: "list" }, p.positions.map(x => posRow(x, false)), p.orders.map(o => { const i = I[o.i] || { id: o.i, name: o.i }; return h("li", {}, h("div", { class: "row" }, badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, (o.kind === "open" ? sideText(o.side, o.lev) : "Verkauf " + plainPct(o.fraction)) + (S.phase === "aufbau" ? ", geplant" : ", wartet"))), h("div", { class: "r" }, h("div", { class: "t" }, o.kind === "open" ? eur(o.stake) : "")))); }), cashRow(p)),
+      h("ul", { class: "list" }, p.positions.map(x => posRow(x, false)), p.orders.map(o => { const i = I[o.i] || { id: o.i, name: o.i }; return h("li", {}, h("div", { class: "row" }, badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, (o.kind === "open" ? sideText(o.side, o.lev) : "Verkauf " + plainPct(o.fraction)) + (S.phase === "aufbau" ? ", geplant" : ", wartet"))), h("div", { class: "r" }, h("div", { class: "t" }, o.kind === "open" ? eur(o.stake) : "")))); }), p.plans.map(x => planRow(x, false)), cashRow(p)),
       h("div", { class: "form", style: "margin-top:24px" },
         h("form", { onsubmit: async e => { e.preventDefault(); done(await send("player_rename", { id, name: nm.i.value }, e.submitter)); } }, nm.el, h("button", { class: "btn soft", style: "margin-top:8px" }, "Umbenennen")),
         h("form", { onsubmit: async e => { e.preventDefault(); const v = num(am.i.value); done(Number.isFinite(v) ? await send("player_cash", { id, amount: v }, e.submitter) : "Gib einen Betrag ein."); } }, am.el, h("button", { class: "btn soft", style: "margin-top:8px" }, "Guthaben ändern")),
