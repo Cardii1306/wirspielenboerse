@@ -1,5 +1,8 @@
 -- Nützliche Befehle für den Spielleiter. Einzeln in den SQL-Editor kopieren, nicht alles auf einmal ausführen.
 
+-- Admin-Passwort setzen oder zurücksetzen (mindestens 10 Zeichen)
+select game.admin_passwort('HIER_DEIN_PASSWORT');
+
 -- Läuft alles? letzter Abruf, Anzahl Kurse, Werte ohne Kurs, letzte Fehler
 select now() - last_tick as letzter_abruf_vor, (select count(*) from game.quotes) as kurse from game.settings;
 select id, feed, name from game.instruments where active and id not in (select id from game.quotes);

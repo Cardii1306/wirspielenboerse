@@ -62,7 +62,7 @@ async function rpc(fn, args = {}) {
 }
 async function act(fn, args, btn) {
   if (btn) btn.disabled = true;
-  try { const r = await rpc(fn, args); if (r && r.error) return r; await load(); if (view && me()) view.update(); return r; }
+  try { const r = await rpc(fn, args); if (r && r.error) return r; await load(); if (view && me() && !fn.startsWith("bs_admin")) view.update(); return r; }
   catch { return { error: "Keine Verbindung zum Server. Bitte versuche es noch einmal." }; }
   finally { if (btn) btn.disabled = false; }
 }
@@ -293,11 +293,11 @@ function vPortfolio() {
   const el = h("div", { class: "cols" }, h("div", { class: "stack" }, h("div", {}, top, c && h("div", { style: "margin-top:24px" }, c.el, h("div", { style: "margin:10px 0 0 -14px" }, chips([[7, "1 Woche"], [30, "1 Monat"], [0, "Gesamt"]], 0, v => { days = v; update(); })))), body), side);
   update(); return { el, update };
 }
-const KIND = { eroeffnet: "Eröffnet", geschlossen: "Verkauft", "stop-loss": "Verlustgrenze erreicht", "take-profit": "Gewinnziel erreicht", totalverlust: "Totalverlust", spielende: "Spielende", dividende: "Dividende", zins: "Zinszahlung", split: "Aktiensplit" };
+const KIND = { eroeffnet: "Eröffnet", geschlossen: "Verkauft", "stop-loss": "Verlustgrenze erreicht", "take-profit": "Gewinnziel erreicht", totalverlust: "Totalverlust", spielende: "Spielende", dividende: "Dividende", zins: "Zinszahlung", split: "Aktiensplit", korrektur: "Korrektur durch Spielleiter" };
 function tradeRow(t) {
-  const i = I[t.i] || { name: t.i };
-  return h("li", {}, h("div", { class: "row", style: "grid-template-columns:minmax(0,1fr) auto" }, h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, `${t.kind === "geschlossen" && t.side < 0 ? "Short geschlossen" : KIND[t.kind] || t.kind}, ${date(t.t, "dt")}`)),
-    h("div", { class: "r" }, h("div", { class: "t" }, t.kind === "split" ? "× " + nf(0, { maximumFractionDigits: 3 }).format(t.amount) : t.kind === "dividende" || t.kind === "zins" ? sEur(t.amount) : eur(t.amount)), t.pnl != null && h("div", { class: "small " + tone(t.pnl) }, sEur(t.pnl)), t.kind === "eroeffnet" && h("div", { class: "s" }, sideText(t.side, t.lev)))));
+  const i = I[t.i] || { name: t.i || "Guthaben" };
+  return h("li", {}, h("div", { class: "row", style: "grid-template-columns:minmax(0,1fr) auto" }, h("div", {}, h("div", { class: "t" }, (t.who ? t.who + ": " : "") + i.name), h("div", { class: "s" }, `${t.kind === "geschlossen" && t.side < 0 ? "Short geschlossen" : KIND[t.kind] || t.kind}, ${date(t.t, "dt")}`)),
+    h("div", { class: "r" }, h("div", { class: "t" }, t.kind === "split" ? "× " + nf(0, { maximumFractionDigits: 3 }).format(t.amount) : t.kind === "dividende" || t.kind === "zins" || t.kind === "korrektur" ? sEur(t.amount) : eur(t.amount)), t.pnl != null && h("div", { class: "small " + tone(t.pnl) }, sEur(t.pnl)), t.kind === "eroeffnet" && h("div", { class: "s" }, sideText(t.side, t.lev)))));
 }
 
 let mk = { q: "", cat: "alle", sort: "std" };
@@ -415,12 +415,88 @@ function vRules() {
       P("Der Ertrag läuft täglich auf und wird zum Ersten des Monats oder Quartals deinem Guthaben gutgeschrieben. Verkaufst du vorher, bekommst du den Anteil bis dahin. Mit Hebel gilt er für das ganze Volumen, bei Short zahlst du ihn."),
       P("Inflationsanleihen und Index-Fonds schütten nicht aus, weil sie Erträge wieder anlegen. Das steckt schon im Kurs. Aktiensplits werden verrechnet, Steuern gibt es nicht."),
       P("Staatsanleihen, Indizes und Rohstoffe handelst du über börsengehandelte Fonds. Fonds auf Öl, Gas und Agrarrohstoffe halten Terminkontrakte, die laufend erneuert werden. Ihr Kurs kann deshalb spürbar vom Rohstoffpreis abweichen."),
-    P(h("span", { class: "mute" }, "Alles hier ist Spielgeld und keine Anlageberatung. Kursdaten ohne Gewähr. Data by Sparcero, Krypto und Währungen von Kraken."))) };
+    P(h("span", { class: "mute" }, "Kursdaten ohne Gewähr. Data by Sparcero, Krypto und Währungen von Kraken."))) };
+}
+
+/* ---------- Verwaltung ---------- */
+const adm = {
+  get token() { try { return sessionStorage.getItem("bs_admin"); } catch { return this._t; } },
+  set token(v) { this._t = v; try { v ? sessionStorage.setItem("bs_admin", v) : sessionStorage.removeItem("bs_admin"); } catch {} }
+};
+function vAdmin() {
+  const err = h("p", { class: "errline", role: "alert" });
+  if (!adm.token) {
+    const pw = h("input", { type: "password", autocomplete: "current-password", id: "apw" }), go = h("button", { class: "btn" }, "Anmelden");
+    return { update() {}, el: h("div", { style: "max-width:380px" }, h("h1", { style: "margin-bottom:26px" }, "Verwaltung"), h("form", { class: "form", onsubmit: async e => {
+      e.preventDefault(); go.disabled = true; err.textContent = "";
+      try { const x = await rpc("bs_admin_login", { p_password: pw.value }); if (x.error) err.textContent = x.error; else { adm.token = x.token; render(); } } catch { err.textContent = "Keine Verbindung zum Server, oder setup.sql ist noch nicht auf dem neuesten Stand."; }
+      go.disabled = false; } }, h("label", { class: "f", htmlFor: "apw" }, "Admin-Passwort", h("div", { class: "inp" }, pw)), err, go)) };
+  }
+  let A = null, tab = "spieler", q = "";
+  const status = h("div"), body = h("div", { style: "margin-top:26px" });
+  const send = async (action, p, btn) => { const x = await act("bs_admin_action", { p_token: adm.token, p_action: action, p }, btn); if (x.error) return x.error; toast(x.msg); if (action === "password") { adm.token = null; render(); return null; } await get(true); return null; };
+  const field = (l, v, unit, o = {}) => { const i = h("input", { value: v, autocomplete: "off", inputMode: unit ? "decimal" : "text", ...o }); return { i, el: h("label", { class: "f" }, l, h("div", { class: "inp" }, i, unit && h("span", {}, unit))) }; };
+  const nv = v => nf(0, { maximumFractionDigits: 4 }).format(v);
+
+  function playerDialog(id) {
+    const p = A.players.find(x => x.id === id); if (!p) return; const er = h("p", { class: "errline", role: "alert" });
+    const done = x => { if (x) er.textContent = x; else { dlg.close(); } };
+    const nm = field("Name", p.name), am = field("Guthaben ändern, minus zum Abziehen", "", "€", { placeholder: "0" }), del = field(`Zum Löschen den Namen „${p.name}“ eintippen`, "");
+    openDialog(p.name, h("p", { class: "mute", style: "margin-top:-14px" }, `Dabei seit ${date(p.created)}, ${p.pin ? "mit PIN" : "ohne PIN"}${p.locked ? ", gerade gesperrt" : ""}, ${p.logins} ${p.logins === 1 ? "Anmeldung" : "Anmeldungen"}`),
+      h("p", { class: "big", style: "font-size:38px;margin:14px 0 18px" }, eur(p.total)),
+      h("ul", { class: "list" }, p.positions.map(x => posRow(x, false)), p.orders.map(o => { const i = I[o.i] || { id: o.i, name: o.i }; return h("li", {}, h("div", { class: "row" }, badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, (o.kind === "open" ? sideText(o.side, o.lev) : "Verkauf " + plainPct(o.fraction)) + (S.phase === "aufbau" ? ", geplant" : ", wartet"))), h("div", { class: "r" }, h("div", { class: "t" }, o.kind === "open" ? eur(o.stake) : "")))); }), cashRow(p)),
+      h("div", { class: "form", style: "margin-top:24px" },
+        h("form", { onsubmit: async e => { e.preventDefault(); done(await send("player_rename", { id, name: nm.i.value }, e.submitter)); } }, nm.el, h("button", { class: "btn soft", style: "margin-top:8px" }, "Umbenennen")),
+        h("form", { onsubmit: async e => { e.preventDefault(); const v = num(am.i.value); done(Number.isFinite(v) ? await send("player_cash", { id, amount: v }, e.submitter) : "Gib einen Betrag ein."); } }, am.el, h("button", { class: "btn soft", style: "margin-top:8px" }, "Guthaben ändern")),
+        p.pin && h("button", { type: "button", class: "btn soft", onclick: async e => done(await send("player_pin", { id }, e.target)) }, "PIN löschen"),
+        h("form", { onsubmit: async e => { e.preventDefault(); done(del.i.value.trim() === p.name ? await send("player_delete", { id }, e.submitter) : "Der Name stimmt nicht überein, nichts gelöscht."); } }, del.el, h("button", { class: "btn soft down", style: "margin-top:8px" }, "Spieler endgültig löschen")), er));
+  }
+  function instrumentDialog(id) {
+    const i = A.instruments.find(x => x.id === id), er = h("p", { class: "errline", role: "alert" }), done = x => { if (x) er.textContent = x; else dlg.close(); };
+    const y = field("Ausschüttung im Jahr", nv(i.yield * 100), "%"), l = field("Höchster Hebel", i.lev, "", { inputMode: "numeric" }), on = h("input", { type: "checkbox", checked: i.active }), sp = field("Aktiensplit: neue Stück je altem", "", "", { placeholder: "2", inputMode: "decimal" }), dv = field("Echter Dividendentag: Shorts der letzten 14 Tage belasten", "", "€ je Stück", { placeholder: "0" });
+    openDialog(i.name, h("p", { class: "mute", style: "margin-top:-14px" }, `${i.id}, ${i.feed}`), i.hold && h("p", { style: "margin-top:12px" }, "Der Kurs hat sich schlagartig stark verändert und ist angehalten. War es ein Aktiensplit, trag ihn unten ein. War die Bewegung echt, bestätige den Kurs."),
+      h("div", { class: "form", style: "margin-top:18px" }, i.hold && h("button", { type: "button", class: "btn soft", onclick: async e => done(await send("instrument_ok", { id }, e.target)) }, "Kurs als echt bestätigen"),
+        h("form", { onsubmit: async e => { e.preventDefault(); const a = num(y.i.value) / 100, b = num(l.i.value); done(Number.isFinite(a) && Number.isInteger(b) ? await send("instrument_save", { id, yield: a, lev: b, active: on.checked }, e.submitter) : "Bitte Zahlen eingeben."); } }, h("div", { class: "two", style: "margin-top:0" }, y.el, l.el), h("label", { style: "display:flex;gap:10px;align-items:center;margin:14px 0" }, on, "Kann gekauft werden"), h("button", { class: "btn" }, "Speichern")),
+        h("form", { onsubmit: async e => { e.preventDefault(); const v = num(sp.i.value); done(v > 0 ? await send("instrument_split", { id, factor: v }, e.submitter) : "Gib zum Beispiel 2 ein."); } }, sp.el, h("button", { class: "btn soft", style: "margin-top:8px" }, "Split eintragen")),
+        h("form", { onsubmit: async e => { e.preventDefault(); const v = num(dv.i.value); done(v > 0 ? await send("instrument_dividende", { id, amount: v }, e.submitter) : "Gib einen Betrag ein."); } }, dv.el, h("button", { class: "btn soft", style: "margin-top:8px" }, "Shorts belasten")), er));
+  }
+  function settingsForm() {
+    const s = A.settings, er = h("p", { class: "errline", role: "alert" }), P = { cash_rate: "Zins aufs Guthaben", fin_rate: "Zins für Geliehenes", short_fee: "Leihgebühr bei Short", spread: "Handelsspanne" };
+    const F = { invite_code: field("Einladungscode, leer = jeder darf mitmachen", s.invite_code), max_players: field("Höchstzahl Spieler", s.max_players), order_fee: field("Gebühr pro Order", nv(s.order_fee), "€"), min_stake: field("Mindesteinsatz", nv(s.min_stake), "€") };
+    for (const k in P) F[k] = field(P[k], nv(s[k] * 100), "%");
+    const pw = field("Neues Admin-Passwort, mindestens 10 Zeichen", "", "", { type: "password", autocomplete: "new-password" }), pe = h("p", { class: "errline", role: "alert" });
+    return h("div", { style: "max-width:560px" }, h("form", { class: "form", onsubmit: async e => { e.preventDefault(); er.textContent = ""; const o = { invite_code: F.invite_code.i.value }; for (const k in F) if (k !== "invite_code") { const v = num(F[k].i.value); if (!Number.isFinite(v)) { er.textContent = "Bitte überall Zahlen eingeben."; return; } o[k] = k in P ? v / 100 : v; } er.textContent = await send("settings", o, e.submitter) || ""; } },
+      F.invite_code.el, h("div", { class: "two" }, Object.keys(F).filter(k => k !== "invite_code").map(k => F[k].el)), h("p", { class: "mute small" }, "Ein neuer Guthabenzins gilt ab jetzt. Zins für Geliehenes und Leihgebühr wirken bei offenen Positionen rückwirkend ab Kauf."), er, h("button", { class: "btn" }, "Einstellungen speichern")),
+      h("form", { class: "form", style: "margin-top:44px", onsubmit: async e => { e.preventDefault(); pe.textContent = await send("password", { new: pw.i.value }, e.submitter) || ""; } }, pw.el, pe, h("button", { class: "btn soft" }, "Passwort ändern")));
+  }
+  function draw() {
+    const held = A.instruments.filter(i => i.hold), old = S.now - A.tick > 420;
+    status.replaceChildren(...[h("p", { class: "small", style: "margin-top:10px" }, h("span", { class: "live" + (old ? "" : " on") }, `${A.quotes} Kurse, letzter Abruf ${A.tick ? date(A.tick, "dt") : "noch nie"}`)),
+      !A.key && h("p", { class: "errline" }, "Es fehlt der Sparcero-Schlüssel."), A.missing.length > 0 && h("p", { class: "small mute" }, "Noch ohne Kurs: " + A.missing.join(", ")),
+      held.length > 0 && h("p", { class: "errline", style: "margin-top:8px" }, "Kurs angehalten: ", held.map(i => h("button", { style: "text-decoration:underline;margin-right:8px", onclick: () => instrumentDialog(i.id) }, i.name)))].filter(Boolean));
+    if (tab === "spieler") body.replaceChildren(A.players.length ? h("table", {}, h("thead", {}, h("tr", {}, h("th", {}), h("th", {}, "Name"), h("th", { class: "hide-s" }, "Positionen"), h("th", { class: "hide-s" }, "Guthaben"), h("th", {}, "Rendite"), h("th", {}, "Gesamt"))), h("tbody", {}, A.players.map((p, k) => h("tr", { class: "pick", onclick: () => playerDialog(p.id) }, h("td", {}, k + 1), h("td", {}, h("button", { style: "font-weight:600" }, p.name), h("span", { class: "mute small" }, p.pin ? "" : " ohne PIN")), h("td", { class: "hide-s" }, p.positions.length + p.orders.length), h("td", { class: "hide-s" }, eur(p.cash, 0)), h("td", { class: tone(p.total / S.cfg.cash - 1) }, pct(p.total / S.cfg.cash - 1)), h("td", {}, eur(p.total, 0)))))) : h("div", { class: "void", style: "min-height:140px" }, "Noch ist niemand dabei."));
+    if (tab === "werte") {
+      const out = h("ul", { class: "list market", style: "margin-top:16px" }), fill = () => out.replaceChildren(...A.instruments.filter(i => (i.name + " " + i.id + " " + i.feed).toLowerCase().includes(q.toLowerCase())).map(i => h("li", {}, h("button", { class: "row", onclick: () => instrumentDialog(i.id) }, badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, `${i.active ? "Hebel bis " + i.lev : "abgeschaltet"}${i.yield ? ", " + plainPct(i.yield) + " Ausschüttung" : ""}`)), h("div", { class: "r" }, h("div", { class: "t" }, i.eur ? money(i.eur, "EUR") : "kein Kurs"), h("div", { class: "s" }, i.hold ? "angehalten" : i.t ? date(i.t, "dt") : ""))))));
+      body.replaceChildren(h("div", { class: "inp", style: "max-width:520px" }, h("input", { type: "search", value: q, placeholder: "Name, Kürzel oder ISIN", "aria-label": "Werte suchen", oninput: e => { q = e.target.value; fill(); } })), out); fill();
+    }
+    if (tab === "vorgaenge") body.replaceChildren(h("ul", { class: "list", style: "max-width:720px" }, A.trades.length ? A.trades.map(tradeRow) : h("li", { class: "mute" }, "Noch keine Käufe oder Verkäufe.")));
+    if (tab === "protokoll") body.replaceChildren(h("ul", { class: "list", style: "max-width:820px" }, A.log.length ? A.log.map(l => h("li", { style: "padding:10px 0;overflow-wrap:anywhere" }, h("span", { class: "mute small" }, date(l.t, "dt") + "  "), l.msg)) : h("li", { class: "mute" }, "Keine Einträge.")));
+    if (tab === "einstellungen") body.replaceChildren(settingsForm());
+  }
+  async function get(force) {
+    let x; try { x = await rpc("bs_admin_state", { p_token: adm.token }); } catch { return; }
+    if (x.error) { adm.token = null; render(); return; }
+    const first = !A; A = x; const busy = body.contains(document.activeElement) && /INPUT/.test(document.activeElement.tagName);
+    if (first || force || (tab !== "einstellungen" && !busy)) draw();
+  }
+  get();
+  return { update: () => get(false), el: h("div", {}, h("div", { class: "head" }, h("h1", {}, "Verwaltung"), h("button", { class: "link", onclick: async () => { const t = adm.token; adm.token = null; try { await rpc("bs_admin_logout", { p_token: t }); } catch {} render(); } }, "Abmelden")), status,
+    h("div", { style: "margin:24px 0 0 -14px" }, chips([["spieler", "Spieler"], ["werte", "Werte"], ["vorgaenge", "Vorgänge"], ["einstellungen", "Einstellungen"], ["protokoll", "Protokoll"]], tab, v => { tab = v; if (A) draw(); })), body) };
 }
 
 /* ---------- Dialoge ---------- */
 function openDialog(title, ...body) {
-  dlg.replaceChildren(h("div", { class: "between", style: "align-items:flex-start;margin-bottom:18px" }, h("h2", {}, title), h("button", { class: "close", "aria-label": "Schließen", onclick: () => dlg.close() }, "×")), ...body);
+  dlg.replaceChildren(h("div", { class: "between", style: "align-items:flex-start;margin-bottom:18px" }, h("h2", {}, title), h("button", { class: "close", "aria-label": "Schließen", onclick: () => dlg.close() }, "×")), ...body.filter(Boolean));
   if (!dlg.open) dlg.showModal();
 }
 dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
@@ -454,7 +530,7 @@ function health() { notice(S.phase !== "ende" && S.tick && S.now - S.tick > 420 
 function render() {
   if (!S) return; frame(); health();
   const [r, a] = location.hash.replace(/^#\/?/, "").split("/");
-  view = r === "markt" ? vMarket() : r === "w" ? vInstrument(decodeURIComponent(a || "")) : r === "rangliste" ? vRace() : r === "spieler" ? vPlayer(+a) : r === "regeln" ? vRules() : vPortfolio();
+  view = r === "markt" ? vMarket() : r === "w" ? vInstrument(decodeURIComponent(a || "")) : r === "rangliste" ? vRace() : r === "spieler" ? vPlayer(+a) : r === "regeln" ? vRules() : r === "verwaltung" ? vAdmin() : vPortfolio();
   app.replaceChildren(view.el);
 }
 async function poll() {
@@ -465,7 +541,7 @@ async function poll() {
 }
 addEventListener("hashchange", () => { if (dlg.open) dlg.close(); render(); scrollTo(0, 0); });
 document.addEventListener("visibilitychange", poll);
-document.title = $("#brand").textContent = CFG.titel || "Börsenspiel";
+document.title = $("#brand").textContent = CFG.titel || "wirspielenboerse";
 if (!CFG.supabaseUrl || !CFG.supabaseKey) app.replaceChildren(h("div", { class: "rules" }, h("h1", {}, "Fast fertig"), h("p", { style: "margin-top:16px" }, "Diese Seite ist noch nicht mit einer Datenbank verbunden. Trag in der Datei config.js die Adresse und den öffentlichen Schlüssel deines Supabase-Projekts ein. Wie das geht, steht Schritt für Schritt in der README.md.")));
 else (async function start() {
   app.replaceChildren(h("p", { class: "mute" }, "Lade Kurse"));

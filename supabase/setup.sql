@@ -1,5 +1,5 @@
 -- ============================================================================
---  BÖRSENSPIEL – komplettes Backend für Supabase
+--  wirspielenboerse – komplettes Backend für Supabase
 --  Einmal vollständig in den SQL-Editor kopieren und ausführen.
 --  Erneutes Ausführen ist unbedenklich: Spielstände und Einstellungen bleiben.
 -- ============================================================================
@@ -62,6 +62,13 @@ create table if not exists game.players (
   interest double precision not null default 0,
   fails int not null default 0, locked_until timestamptz, created_at timestamptz not null
 );
+alter table game.players add column if not exists pin_salt text;   -- bleibt beim Umbenennen gleich, damit die PIN weiter passt
+create table if not exists game.admin (
+  only_row boolean primary key default true check (only_row), salt text, pw_hash text,
+  fails int not null default 0, locked_until timestamptz
+);
+insert into game.admin default values on conflict do nothing;
+create table if not exists game.admin_sessions (token_hash text primary key, expires_at timestamptz not null);
 create table if not exists game.sessions (
   token_hash text primary key, player_id int not null references game.players(id) on delete cascade,
   created_at timestamptz not null default now()
@@ -678,7 +685,7 @@ begin
   if not found then return err('Diesen Spieler gibt es nicht.'); end if;
   if pl.pin_hash is not null then
     if pl.locked_until > now() then return err('Zu viele falsche Versuche. Warte ein paar Minuten.'); end if;
-    if pl.pin_hash <> hash(pl.name_key || ':' || coalesce(p_pin, '')) then
+    if pl.pin_hash <> hash(coalesce(pl.pin_salt, pl.name_key) || ':' || coalesce(p_pin, '')) then
       update players set fails = case when fails >= 4 then 0 else fails + 1 end,
         locked_until = case when fails >= 4 then now() + interval '5 minutes' end where id = pl.id;
       return err('Die PIN stimmt nicht.');
@@ -825,6 +832,132 @@ begin
   if d is null then return coalesce(c.data, '[]'); end if;
   insert into chart_cache values (k, now(), d) on conflict (key) do update set ts = excluded.ts, data = excluded.data;
   return d;
+end $$;
+
+-- ============================================================================
+--  Admin-Bereich
+-- ============================================================================
+-- Passwort setzen oder ändern: select game.admin_passwort('mindestens 10 Zeichen');
+create or replace function game.admin_passwort(p text) returns text language plpgsql set search_path = game, pg_temp as $$
+declare z text := gen_random_uuid()::text;
+begin
+  if char_length(coalesce(p, '')) < 10 then raise exception 'Das Passwort braucht mindestens 10 Zeichen.'; end if;
+  update admin set salt = z, pw_hash = hash(z || ':' || p), fails = 0, locked_until = null;
+  delete from admin_sessions;
+  return 'Admin-Passwort gesetzt';
+end $$;
+
+create or replace function game.is_admin(p_token text) returns boolean language sql stable as
+$$ select exists (select 1 from game.admin_sessions where token_hash = game.hash(p_token) and expires_at > now()) $$;
+
+create or replace function public.bs_admin_login(p_password text) returns jsonb
+language plpgsql security definer set search_path = game, pg_temp as $$
+declare a admin; tok text;
+begin
+  select * into a from admin for update;
+  if a.pw_hash is null then return err('Es ist noch kein Admin-Passwort gesetzt. Führe im SQL Editor aus: select game.admin_passwort(''dein Passwort'');'); end if;
+  if a.locked_until > now() then return err('Zu viele falsche Versuche. Warte ein paar Minuten.'); end if;
+  if a.pw_hash <> hash(a.salt || ':' || coalesce(p_password, '')) then
+    update admin set fails = case when fails >= 9 then 0 else fails + 1 end, locked_until = case when fails >= 9 then now() + interval '5 minutes' end;
+    return err('Das Passwort stimmt nicht.');
+  end if;
+  update admin set fails = 0, locked_until = null;
+  delete from admin_sessions where expires_at < now();
+  tok := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+  insert into admin_sessions values (hash(tok), now() + interval '7 days');
+  return jsonb_build_object('token', tok);
+end $$;
+
+create or replace function public.bs_admin_logout(p_token text) returns jsonb
+language sql security definer set search_path = game, pg_temp as $$
+  delete from admin_sessions where token_hash = hash(p_token); select '{"ok":true}'::jsonb $$;
+
+create or replace function public.bs_admin_state(p_token text) returns jsonb
+language plpgsql stable security definer set search_path = game, pg_temp as $$
+begin
+  if not is_admin(p_token) then return err('Bitte melde dich als Admin an.'); end if;
+  return (select jsonb_build_object(
+    'settings', jsonb_build_object('invite_code', s.invite_code, 'max_players', s.max_players, 'cash_rate', s.cash_rate, 'fin_rate', s.fin_rate,
+      'short_fee', s.short_fee, 'order_fee', s.order_fee, 'spread', s.spread, 'min_stake', s.min_stake),
+    'tick', ep(s.last_tick), 'key', s.api_key <> '',
+    'quotes', (select count(*) from quotes q join instruments i on i.id = q.id where i.active),
+    'missing', (select coalesce(jsonb_agg(name order by sort), '[]') from instruments where active and id not in (select id from quotes)),
+    'instruments', (select jsonb_agg(jsonb_build_object('id', i.id, 'name', i.name, 'cat', i.cat, 'feed', i.feed, 'active', i.active, 'lev', i.max_lev,
+        'yield', i.yield, 'm', i.pay_months, 'eur', q.eur, 't', ep(q.market_time), 'hold', coalesce(isfinite(q.hold_since), false)) order by i.sort) from instruments i left join quotes q on q.id = i.id),
+    'players', (select coalesce(jsonb_agg(portfolio(pl.id, true) || jsonb_build_object('created', ep(pl.created_at), 'locked', coalesce(pl.locked_until > now(), false),
+        'logins', (select count(*) from sessions x where x.player_id = pl.id)) order by total(pl.id) desc, pl.id), '[]') from players pl),
+    'trades', (select coalesce(jsonb_agg(jsonb_build_object('who', x.name, 't', ep(x.ts), 'kind', x.kind, 'i', x.instrument, 'side', x.side, 'lev', x.leverage,
+        'amount', x.amount, 'price', x.price, 'pnl', x.pnl) order by x.id desc), '[]')
+      from (select tr.*, pl.name from trades tr join players pl on pl.id = tr.player_id order by tr.id desc limit 100) x),
+    'log', (select coalesce(jsonb_agg(jsonb_build_object('t', ep(l.ts), 'msg', l.msg) order by l.id desc), '[]') from (select * from log order by id desc limit 40) l))
+  from settings s);
+end $$;
+
+create or replace function public.bs_admin_action(p_token text, p_action text, p jsonb default '{}') returns jsonb
+language plpgsql security definer set search_path = game, pg_temp as $$
+declare pl players; i instruments; a double precision; m text; n text;
+begin
+  if not is_admin(p_token) then return err('Bitte melde dich als Admin an.'); end if;
+  if p_action like 'player_%' then
+    select * into pl from players where id = (p->>'id')::int for update;
+    if not found then return err('Diesen Spieler gibt es nicht mehr.'); end if;
+  elsif p_action like 'instrument_%' then
+    select * into i from instruments where id = p->>'id';
+    if not found then return err('Diesen Wert gibt es nicht.'); end if;
+  end if;
+  case p_action
+  when 'settings' then
+    if exists (select 1 from jsonb_each_text(p) x where x.key in ('cash_rate','fin_rate','short_fee','spread') and not (x.value::double precision between 0 and 0.5)) then
+      return err('Zinsen, Gebühr und Spanne müssen zwischen 0 und 50 % liegen.'); end if;
+    if (p ? 'order_fee' and not ((p->>'order_fee')::double precision between 0 and 1000)) or (p ? 'min_stake' and not ((p->>'min_stake')::double precision between 1 and 100000))
+       or (p ? 'max_players' and not ((p->>'max_players')::int between 1 and 200)) then return err('Ein Wert liegt außerhalb des erlaubten Bereichs.'); end if;
+    perform settle_cash(id) from players order by id;     -- bisherige Zinsen noch zum alten Satz
+    update settings set invite_code = trim(coalesce(p->>'invite_code', invite_code)), max_players = coalesce((p->>'max_players')::int, max_players),
+      cash_rate = coalesce((p->>'cash_rate')::double precision, cash_rate), fin_rate = coalesce((p->>'fin_rate')::double precision, fin_rate),
+      short_fee = coalesce((p->>'short_fee')::double precision, short_fee), order_fee = coalesce((p->>'order_fee')::double precision, order_fee),
+      spread = coalesce((p->>'spread')::double precision, spread), min_stake = coalesce((p->>'min_stake')::double precision, min_stake);
+    m := 'Einstellungen geändert';
+  when 'player_pin' then
+    update players set pin_hash = null, pin_salt = null, fails = 0, locked_until = null where id = pl.id;
+    delete from sessions where player_id = pl.id;
+    m := 'PIN von ' || pl.name || ' gelöscht';
+  when 'player_rename' then
+    n := regexp_replace(trim(coalesce(p->>'name', '')), '\s+', ' ', 'g');
+    if char_length(n) not between 2 and 24 or n ~ '[[:cntrl:]<>]' then return err('Der Name braucht 2 bis 24 Zeichen.'); end if;
+    if exists (select 1 from players where name_key = lower(n) and id <> pl.id) then return err('Den Namen gibt es schon.'); end if;
+    update players set name = n, name_key = lower(n), pin_salt = coalesce(pin_salt, pl.name_key) where id = pl.id;
+    m := pl.name || ' heißt jetzt ' || n;
+  when 'player_cash' then
+    a := (p->>'amount')::double precision;
+    if a is null or a = 0 or not (abs(a) <= 1e7) then return err('Gib einen Betrag ein.'); end if;
+    perform settle_cash(pl.id);
+    if (select cash from players where id = pl.id) + a < 0 then return err('So viel freies Guthaben hat der Spieler nicht.'); end if;
+    update players set cash = cash + a where id = pl.id;
+    insert into trades(player_id, ts, kind, amount) values (pl.id, t(), 'korrektur', a);
+    m := 'Guthaben von ' || pl.name || ' geändert um ' || round(a::numeric, 2) || ' Euro';
+  when 'player_delete' then
+    delete from players where id = pl.id;
+    delete from snapshots where player_id = pl.id;
+    m := 'Spieler ' || pl.name || ' gelöscht';
+  when 'instrument_save' then
+    if not ((p->>'yield')::double precision between 0 and 0.5) or not ((p->>'lev')::int between 1 and 100) or p->>'active' is null then return err('Ausschüttung 0 bis 50 %, Hebel 1 bis 100.'); end if;
+    update instruments set yield = (p->>'yield')::double precision, max_lev = (p->>'lev')::int, active = (p->>'active')::boolean where id = i.id;
+    m := i.name || ' geändert';
+  when 'instrument_split' then
+    a := (p->>'factor')::double precision;
+    if a is null or not (a between 0.001 and 1000) or a = 1 then return err('Gib an, wie viele neue Stück aus einem alten werden, zum Beispiel 2.'); end if;
+    m := split(i.id, a);
+  when 'instrument_ok' then perform kurs_ok(i.id); m := 'Kurs von ' || i.name || ' bestätigt';
+  when 'instrument_dividende' then m := i.name || ': ' || dividende(i.id, (p->>'amount')::double precision);
+  when 'password' then
+    if char_length(coalesce(p->>'new', '')) < 10 then return err('Das Passwort braucht mindestens 10 Zeichen.'); end if;
+    perform admin_passwort(p->>'new'); m := 'Admin-Passwort geändert';
+  else return err('Unbekannte Aktion.');
+  end case;
+  insert into log(msg) values ('Admin: ' || m);
+  return jsonb_build_object('ok', true, 'msg', m);
+exception when query_canceled then raise;
+          when others then return err(sqlerrm);
 end $$;
 
 -- ---------------------------------------------------------------- Rechte

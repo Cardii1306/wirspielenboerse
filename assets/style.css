@@ -61,7 +61,7 @@ main{max-width:1160px;margin:0 auto;padding:20px 24px 96px}
 label.f{display:block;font-size:14px;color:var(--mute);font-weight:550}
 .inp{display:flex;align-items:center;background:var(--fill);border-radius:12px;padding:0 16px;margin-top:6px;border:2px solid transparent}
 .inp:focus-within{border-color:var(--ink)}
-.inp input{flex:1;min-width:0;border:0;background:none;padding:12px 0;outline:0;font-size:17px;color:var(--ink);font-weight:550}
+.inp input{flex:1;min-width:0;width:100%;border:0;background:none;padding:12px 0;outline:0;font-size:17px;color:var(--ink);font-weight:550}
 .inp.xl input{font-size:28px;font-weight:650;letter-spacing:-.02em;padding:10px 0}
 .inp span{color:var(--mute);font-weight:550}
 .inp.xl span{font-size:24px}
@@ -77,7 +77,7 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .kv{margin:0}
 details.more summary{cursor:pointer;font-weight:550;font-size:15px;color:var(--mute);list-style:none}details.more summary::-webkit-details-marker{display:none}
 details.more summary::after{content:"+";float:right;font-size:18px;line-height:1.2}details.more[open] summary::after{content:"−"}
-.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;margin-top:12px}
 .errline{color:var(--down);font-size:15px;font-weight:550}
 
 .list{list-style:none;margin:0;padding:0}

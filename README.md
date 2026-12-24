@@ -1,4 +1,4 @@
-# Börsenspiel 2027
+# wirspielenboerse
 
 Börsenspiel für eine Runde von 10 bis 30 Leuten. Jeder bekommt 100.000 € Spielgeld und handelt ein Jahr lang Aktien, Indizes, Staatsanleihen, Rohstoffe, Krypto und Währungen, long oder short, mit oder ohne Hebel. Eine Bestenliste läuft live mit.
 
@@ -34,6 +34,14 @@ GitHub Pages liefert nur die Seite aus. Portfolios, Orders und Kurse liegen in e
 4. Nach ein bis zwei Minuten läuft die Seite unter `https://DEINNAME.github.io/REPOSITORY/`.
 
 Tipp: Der Link ist öffentlich. Mit einem Einladungscode bleiben Fremde draußen, siehe `supabase/verwaltung.sql`.
+
+## Verwaltung
+
+Unter `#/verwaltung` (Link ganz unten auf der Seite) siehst du alle Spieler, Portfolios, Vorgänge und Fehlermeldungen und änderst Einladungscode, Zinsen, Gebühren und Werte. Das Passwort legst du einmal im SQL Editor fest, nicht im Code:
+
+```sql
+select game.admin_passwort('mindestens 10 Zeichen');
+```
 
 ## Anpassen
 
