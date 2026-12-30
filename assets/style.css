@@ -118,7 +118,7 @@ tr.bench td{color:var(--mute);font-weight:450}
 .void{display:grid;place-items:center;color:var(--mute);background:var(--fill);border-radius:14px;text-align:center;padding:24px}
 .alloc{display:flex;gap:2px;height:14px;margin:22px 0 12px}.alloc i{display:block;border-radius:3px;min-width:3px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px}.legend span{display:inline-flex;align-items:center;gap:7px}.legend i{width:10px;height:10px;border-radius:3px}
-.c-aktie{background:#257de0}.c-index{background:#f47230}.c-anleihe{background:#00a888}.c-rohstoff{background:#e0a008}.c-krypto{background:#e0609a}.c-waehrung{background:#0a9320}.c-cash{background:var(--fill2)}
+.c-aktie{background:#257de0}.c-index{background:#f47230}.c-anleihe{background:#00a888}.c-rohstoff{background:#e0a008}.c-krypto{background:#e0609a}.c-waehrung{background:#0a9320}.c-option{background:#7a5be0}.c-cash{background:var(--fill2)}
 
 .count{display:flex;gap:26px;margin-top:26px}.count div{font-size:14px;color:var(--mute)}.count b{display:block;font-size:34px;line-height:1.1;font-weight:650;letter-spacing:-.03em;color:var(--ink)}
 .people{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.people button{background:var(--fill);border-radius:99px;padding:9px 17px;font-weight:600}.people button:hover{background:var(--fill2)}

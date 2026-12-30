@@ -3,7 +3,7 @@
 const CFG = window.SPIEL || {};
 const $ = s => document.querySelector(s);
 const app = $("#app"), dlg = $("#dlg");
-const CATS = { aktie: "Aktien", index: "Indizes", anleihe: "Staatsanleihen", rohstoff: "Rohstoffe", krypto: "Krypto", waehrung: "Währungen" };
+const CATS = { aktie: "Aktien", index: "Indizes", anleihe: "Staatsanleihen", rohstoff: "Rohstoffe", krypto: "Krypto", waehrung: "Währungen", option: "Optionsscheine" };
 const LEVS = [1, 2, 3, 5, 10, 15, 20, 30];
 
 /* ---------- Kleine Helfer ---------- */
@@ -152,8 +152,8 @@ function chart(o) {
 }
 
 /* ---------- Bausteine ---------- */
-const badge = i => h("div", { class: "badge", "aria-hidden": "true" }, i.cat === "waehrung" ? ({ USD: "$", GBP: "£", CHF: "CHF", JPY: "¥" }[i.id] || i.id) : i.id.slice(0, 5));
-const sideText = (side, lev) => (side > 0 ? "Long" : "Short") + (lev > 1 ? ", Hebel " + lev : "");
+const badge = i => h("div", { class: "badge", "aria-hidden": "true" }, i.opt ? (i.opt.cp > 0 ? "Call" : "Put") : i.cat === "waehrung" ? ({ USD: "$", GBP: "£", CHF: "CHF", JPY: "¥" }[i.id] || i.id) : i.id.slice(0, 5));
+const sideText = (side, lev, i) => i && i.opt ? i.sub : (side > 0 ? "Long" : "Short") + (lev > 1 ? ", Hebel " + lev : "");
 const chips = (opts, val, on, cls = "") => {
   const el = h("div", { class: "chips " + cls }); const set = v => { for (const b of el.children) b.setAttribute("aria-pressed", b.dataset.v === String(v)); };
   for (const [v, l] of opts) { const b = h("button", { type: "button", onclick: () => { set(v); on(v); } }, l); b.dataset.v = v; el.append(b); }
@@ -167,14 +167,14 @@ function marketRow(i) {
 }
 function posRow(p, mine) {
   const i = I[p.i] || { id: p.i, name: p.i }, r = p.value / p.stake - 1;
-  const kids = [badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, (p.plan ? "Sparplan" : sideText(p.side, p.lev)) + (p.closing ? ", Verkauf wartet auf Kurs" : ""))),
+  const kids = [badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, (p.plan ? "Sparplan" : sideText(p.side, p.lev, i)) + (p.closing ? ", Verkauf wartet auf Kurs" : ""))),
     h("div", { class: "r" }, h("div", { class: "t" }, eur(p.value)), h("div", { class: "small " + tone(r) }, pct(r)))];
   return h("li", {}, mine ? h("button", { class: "row", onclick: () => positionDialog(p.id) }, kids) : h("a", { class: "row", href: "#/w/" + p.i }, kids));
 }
 function orderRow(o) {
   const i = I[o.i] || { id: o.i, name: o.i }, open = o.kind === "open";
   return h("li", {}, h("div", { class: "row" }, badge(i),
-    h("div", {}, h("a", { class: "t", href: "#/w/" + o.i, style: "text-decoration:none;display:block" }, i.name), h("div", { class: "s" }, o.plan ? "Sparplan" : open ? sideText(o.side, o.lev) : "Verkauf " + plainPct(o.fraction))),
+    h("div", {}, h("a", { class: "t", href: "#/w/" + o.i, style: "text-decoration:none;display:block" }, i.name), h("div", { class: "s" }, o.plan ? "Sparplan" : open ? sideText(o.side, o.lev, i) : "Verkauf " + plainPct(o.fraction))),
     h("div", { class: "r" }, open && h("div", { class: "t" }, eur(o.stake)),
       h("button", { class: "x", onclick: async e => { const r = await act("bs_cancel", { p_token: store.token, p_order: o.id }, e.target); toast(r.error || (S.phase === "aufbau" ? i.name + " entfernt" : "Order gelöscht")); render(); } }, S.phase === "aufbau" ? "Entfernen" : "Order löschen"))));
 }
@@ -321,23 +321,35 @@ function vPortfolio() {
   const el = h("div", { class: "cols" }, h("div", { class: "stack" }, h("div", {}, top, c && h("div", { style: "margin-top:24px" }, c.el, h("div", { style: "margin:10px 0 0 -14px" }, chips([[7, "1 Woche"], [30, "1 Monat"], [0, "Gesamt"]], 0, v => { days = v; update(); })))), body), side);
   update(); return { el, update };
 }
-const KIND = { eroeffnet: "Eröffnet", geschlossen: "Verkauft", "stop-loss": "Verlustgrenze erreicht", "take-profit": "Gewinnziel erreicht", totalverlust: "Totalverlust", spielende: "Spielende", dividende: "Dividende", zins: "Zinszahlung", split: "Aktiensplit", korrektur: "Korrektur durch Spielleiter", sparplan: "Sparplan", sparplan_aus: "Sparplan ausgelassen, zu wenig Guthaben" };
+const KIND = { eroeffnet: "Eröffnet", geschlossen: "Verkauft", "stop-loss": "Verlustgrenze erreicht", "take-profit": "Gewinnziel erreicht", totalverlust: "Totalverlust", verfall: "Optionsschein ausgelaufen", spielende: "Spielende", dividende: "Dividende", zins: "Zinszahlung", split: "Aktiensplit", korrektur: "Korrektur durch Spielleiter", sparplan: "Sparplan", sparplan_aus: "Sparplan ausgelassen, zu wenig Guthaben" };
 const EVERY = { woche: "Jeden Montag", zweimal: "Am 1. und 15.", monat: "Am 1. des Monats" };
 function tradeRow(t) {
   const i = I[t.i] || { name: t.i || "Guthaben" };
   return h("li", {}, h("div", { class: "row", style: "grid-template-columns:minmax(0,1fr) auto" }, h("div", {}, h("div", { class: "t" }, (t.who ? t.who + ": " : "") + i.name), h("div", { class: "s" }, `${t.kind === "geschlossen" && t.side < 0 ? "Short geschlossen" : KIND[t.kind] || t.kind}, ${date(t.t, "dt")}`)),
-    h("div", { class: "r" }, h("div", { class: "t" }, t.kind === "split" ? "× " + nf(0, { maximumFractionDigits: 3 }).format(t.amount) : t.kind === "dividende" || t.kind === "zins" || t.kind === "korrektur" ? sEur(t.amount) : eur(t.amount)), t.pnl != null && h("div", { class: "small " + tone(t.pnl) }, sEur(t.pnl)), t.kind === "eroeffnet" && h("div", { class: "s" }, sideText(t.side, t.lev)))));
+    h("div", { class: "r" }, h("div", { class: "t" }, t.kind === "split" ? "× " + nf(0, { maximumFractionDigits: 3 }).format(t.amount) : t.kind === "dividende" || t.kind === "zins" || t.kind === "korrektur" ? sEur(t.amount) : eur(t.amount)), t.pnl != null && h("div", { class: "small " + tone(t.pnl) }, sEur(t.pnl)), t.kind === "eroeffnet" && h("div", { class: "s" }, sideText(t.side, t.lev, i)))));
 }
 
+// Optionsscheine: für die Übersicht je Basiswert einer, abwechselnd Call und Put
+const optPick = X => [...new Set(X.map(i => i.opt.u))].slice(0, 8).map((u, n) => X.find(i => i.opt.u === u && i.opt.cp === (n % 2 ? -1 : 1)) || X.find(i => i.opt.u === u));
+const ncdf = x => { const k = 1 / (1 + .2316419 * Math.abs(x)), w = Math.exp(-x * x / 2) / Math.sqrt(2 * Math.PI) * k * (.31938153 + k * (-.356563782 + k * (1.781477937 + k * (-1.821255978 + k * 1.330274429)))); return x >= 0 ? 1 - w : w; };
+function optInfo(i) {
+  const o = i.opt, b = I[o.u]; if (!b) return null;
+  const y = (o.x - i.t) / 31536000, d1 = y > 0 ? (Math.log(b.e / o.k) + (S.cfg.cashRate - b.y + o.vol * o.vol / 2) * y) / (o.vol * Math.sqrt(y)) : 0;
+  const delta = y > 0 ? Math.exp(-b.y * y) * ncdf(o.cp * d1) : 0, up = o.cp > 0;
+  return h("div", { style: "margin-top:26px" }, h("dl", { class: "kv" }, [["Basiswert", h("a", { href: "#/w/" + o.u }, `${b.name}, ${money(b.e, "EUR")}`)], ["Basispreis", money(o.k, "EUR")], ["Läuft aus am", date(o.x)],
+    ["Gewinnschwelle am Laufzeitende", money(o.k + o.cp * i.e, "EUR")], ["Hebel derzeit etwa", nf(1).format(delta * b.e / i.e) + "-fach"], ["Angenommene Schwankung", nf(0).format(o.vol * 100) + " % im Jahr"]].map(([a, v]) => h("div", {}, h("dt", {}, a), h("dd", {}, v)))),
+    h("p", { class: "mute small", style: "margin-top:12px;max-width:60ch" }, `Am Ende bekommst du, was ${b.name} ${up ? "über" : "unter"} ${money(o.k, "EUR")} liegt. Liegt der Kurs ${up ? "darunter" : "darüber"}, verfällt der Schein wertlos.`));
+}
 let mk = { q: "", cat: "alle", sort: "std" };
 function vMarket() {
   const out = h("div");
   const list = () => {
     const q = mk.q.trim().toLowerCase(); let L = M.filter(i => i.a && (mk.cat === "alle" || i.cat === mk.cat) && (!q || (i.name + " " + i.id + " " + i.sub + " " + CATS[i.cat]).toLowerCase().includes(q)));
-    const ch = i => i.p / i.v - 1;
+    const ch = i => i.p / i.v - 1; if (mk.cat === "alle" && (mk.sort === "up" || mk.sort === "down")) L = L.filter(i => !i.opt);
     if (mk.sort === "up") L.sort((a, b) => ch(b) - ch(a)); if (mk.sort === "down") L.sort((a, b) => ch(a) - ch(b)); if (mk.sort === "az") L.sort((a, b) => a.name.localeCompare(b.name, "de"));
     if (!L.length) { out.replaceChildren(h("div", { class: "void", style: "min-height:180px;margin-top:28px" }, M.length ? `Nichts gefunden zu „${mk.q}“. Such nach Name, Kürzel oder Land.` : "Die ersten Kurse werden gerade geladen.")); return; }
-    if (mk.sort === "std" && mk.cat === "alle" && !q) out.replaceChildren(...Object.entries(CATS).map(([c, l]) => { const X = L.filter(i => i.cat === c); return X.length ? h("section", { class: "group" }, h("div", { class: "head" }, h("h2", {}, l), X.length > 8 && h("button", { class: "link", onclick: () => { mk.cat = c; cc.set(c); list(); scrollTo(0, 0); } }, `Alle ${X.length}`)), h("ul", { class: "list market" }, X.slice(0, 8).map(marketRow))) : ""; }));
+    if (mk.sort === "std" && mk.cat === "alle" && !q) out.replaceChildren(...Object.entries(CATS).map(([c, l]) => { const X = L.filter(i => i.cat === c); return X.length ? h("section", { class: "group" }, h("div", { class: "head" }, h("h2", {}, l), X.length > 8 && h("button", { class: "link", onclick: () => { mk.cat = c; cc.set(c); list(); scrollTo(0, 0); } }, `Alle ${X.length}`)), h("ul", { class: "list market" }, (c === "option" ? optPick(X) : X.slice(0, 8)).map(marketRow))) : ""; }));
+    else if (mk.sort === "std" && mk.cat === "option") out.replaceChildren(...[...new Set(L.map(i => i.opt.u))].map(u => h("section", { class: "group" }, h("div", { class: "head" }, h("h2", {}, (I[u] || { name: u }).name), I[u] && h("a", { class: "link", href: "#/w/" + u }, "Kurs " + money(I[u].p, I[u].c))), h("ul", { class: "list market" }, L.filter(i => i.opt.u === u).map(marketRow)))));
     else out.replaceChildren(h("ul", { class: "list market", style: "margin-top:20px" }, L.map(marketRow)));
   };
   const s = h("input", { type: "search", value: mk.q, placeholder: "Name, Kürzel oder Land", "aria-label": "Werte suchen", oninput: e => { mk.q = e.target.value; list(); } });
@@ -350,7 +362,7 @@ const RANGES = [["1d", "1 Tag"], ["5d", "1 Woche"], ["1mo", "1 Monat"], ["1y", "
 function vInstrument(id) {
   if (!I[id]) return { el: h("div", { class: "void", style: "min-height:240px" }, "Für diesen Wert gibt es gerade keinen Kurs."), update() { if (I[id]) render(); } };
   const f = { side: 1, lev: 1, stake: "", sl: "", tp: "" }; let range = "1y", pts = [], seq = 0;
-  const top = h("div"), mine = h("div"), empty = h("div", { class: "void", style: "min-height:300px" }, "Lade Kursverlauf");
+  const top = h("div"), mine = h("div"), info = h("div"), O_ = I[id].opt, empty = h("div", { class: "void", style: "min-height:300px" }, "Lade Kursverlauf");
   const c = chart({ title: "Kursverlauf", height: 320, series: [], byIndex: true, value: v => money(v, I[id].c) }); const cbox = h("div", {}, empty);
   const drawChart = () => {
     const i = I[id]; if (pts.length < 2) return;
@@ -381,7 +393,7 @@ function vInstrument(id) {
     levOut.textContent = f.lev === 1 ? "ohne" : f.lev + "-fach"; slider.style.setProperty("--p", (levs.length > 1 ? slider.value / (levs.length - 1) * 100 : 0) + "%"); slider.setAttribute("aria-valuetext", levOut.textContent);
     cashLine.textContent = me() ? eur(me().cash) + " frei" : "";
     const cost = f.side > 0 ? vol * (f.lev - 1) / f.lev * S.cfg.finRate : vol * S.cfg.shortFee, liq = i.p * (1 - f.side / f.lev);
-    sum.replaceChildren(...[["Bewegtes Volumen", eur(vol)], ["Entspricht", nf(0, { maximumFractionDigits: 4 }).format(vol / i.e) + (i.cat === "waehrung" ? " " + i.id : " Stück")],
+    sum.replaceChildren(...[!O_ && ["Bewegtes Volumen", eur(vol)], ["Entspricht", nf(0, { maximumFractionDigits: 4 }).format(vol / i.e) + (i.cat === "waehrung" ? " " + i.id : " Stück")],
       (f.lev > 1 || f.side < 0) && ["Totalverlust bei", `${money(liq, i.c)} (${pct(liq / i.p - 1, 1)})`], cost > 0 && [f.side > 0 ? "Zins für Geliehenes" : "Leihgebühr", eur(cost / 365) + " am Tag"], i.y > 0 && [f.side > 0 ? "Ausschüttung an dich" : "Ausschüttung zahlst du", eur(vol * i.y / 12 * i.m) + (i.m === 1 ? " im Monat" : " im Quartal")], ["Ordergebühr", build ? "keine" : eur(S.cfg.fee)]].filter(Boolean).map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b))));
     go.textContent = !me() ? "Erst Namen eintragen" : build ? `Für ${eur(s, s % 1 ? 2 : 0)} einplanen` : `Für ${eur(s, s % 1 ? 2 : 0)} ${f.side > 0 ? "kaufen" : "shorten"}`;
     go.disabled = me() && !(s > 0) || S.phase === "ende";
@@ -397,19 +409,20 @@ function vInstrument(id) {
     if (r.error) { err.textContent = r.error; return; }
     toast({ planned: `${I[id].name} ist eingeplant`, waiting: I[id].d ? "Order angenommen, Ausführung in rund 15 Minuten" : "Order wartet auf die Börsenöffnung", done: `${I[id].name} für ${eur(s)} ${f.side > 0 ? "gekauft" : "geshortet"}` }[r.status]);
     stake.value = f.stake = ""; update(); } },
-    h("div", {}, seg, hint), h("div", {}, h("div", { class: "between small mute", style: "font-weight:550" }, h("label", { htmlFor: "stake" }, "Einsatz"), cashLine), h("div", { class: "inp xl" }, stake, h("span", {}, "€")), parts),
-    h("div", {}, h("div", { class: "between small mute", style: "font-weight:550" }, h("span", {}, "Hebel"), levOut), slider), more, sum, wait, err, go);
+    !O_ && h("div", {}, seg, hint), h("div", {}, h("div", { class: "between small mute", style: "font-weight:550" }, h("label", { htmlFor: "stake" }, "Einsatz"), cashLine), h("div", { class: "inp xl" }, stake, h("span", {}, "€")), parts),
+    !O_ && h("div", {}, h("div", { class: "between small mute", style: "font-weight:550" }, h("span", {}, "Hebel"), levOut), slider), more, sum, wait, err, go);
   stake.id = "stake"; const pf = planForm(id, null, () => update()); pf.el.hidden = true;
   const update = () => {
-    const i = I[id], ch = i.p / i.v - 1;
-    top.replaceChildren(...[h("a", { class: "link", href: "#/markt" }, "Zurück zu den Märkten"), h("h1", { style: "margin-top:14px" }, i.name), h("p", { class: "mute", style: "margin-top:4px" }, `${i.sub}, ${i.id}`),
+    const i = I[id], ch = i.p / i.v - 1, W = M.filter(x => x.a && x.opt && x.opt.u === id);
+    info.replaceChildren(...(O_ ? [optInfo(i) || ""] : W.length ? [h("div", { class: "head" }, h("h2", {}, "Optionsscheine")), h("ul", { class: "list market" }, W.map(marketRow))] : [])); info.hidden = !O_ && !W.length;
+    top.replaceChildren(...[h("a", { class: "link", href: "#/markt" }, "Zurück zu den Märkten"), h("h1", { style: "margin-top:14px" }, i.name), h("p", { class: "mute", style: "margin-top:4px" }, O_ ? "Optionsschein, " + i.sub : `${i.sub}, ${i.id}`),
       h("p", { class: "big", style: "margin-top:20px" }, money(i.p, i.c)), h("p", { class: "sub" }, h("span", { class: tone(ch) }, pct(ch) + " heute"), i.c !== "EUR" && h("span", { class: "mute" }, "  " + money(i.e, "EUR"))),
       i.y > 0 && h("p", { class: "small", style: "margin-top:10px;font-weight:550" }, `Schüttet ${plainPct(i.y)} im Jahr aus, ${i.m === 1 ? "monatlich" : "vierteljährlich"}`),
       h("p", { class: "small mute", style: "margin-top:6px" }, h("span", { class: "live" + (i.d && !i.h ? " on" : "") }, `${i.h ? "Kurs angehalten, vermutlich Aktiensplit" : i.o ? "Echtzeitkurs" : i.d ? "15 Minuten verzögert" : "Börse geschlossen"}, Stand ${date(i.t, now() - i.t > 72000 ? "dt" : "time")}`))].filter(Boolean));
     const m = me(), P = m ? m.positions.filter(p => p.i === id) : [], O = m ? m.orders.filter(o => o.i === id) : [], L = m && S.phase !== "ende" ? m.plans.filter(x => x.i === id) : [];
     mine.replaceChildren(...(P.length + O.length ? [h("div", { class: "head" }, h("h2", {}, S.phase === "aufbau" ? "Von dir eingeplant" : "Deine Positionen")), h("ul", { class: "list" }, P.map(p => posRow(p, true)), O.map(orderRow))] : []), ...(L.length ? [h("h2", { style: `margin:${P.length + O.length ? 36 : 0}px 0 10px` }, "Deine Sparpläne"), h("ul", { class: "list" }, L.map(x => planRow(x)))] : [])); mine.hidden = !(P.length + O.length + L.length); calc(); pf.calc();
   };
-  const el = h("div", { class: "cols" }, h("div", { class: "stack" }, h("div", {}, top, h("div", { style: "margin-top:22px" }, cbox), h("div", { style: "margin:10px 0 0 -14px" }, chips(RANGES, range, v => { range = v; loadChart(); }))), mine), h("div", { class: "side" }, S.phase !== "ende" && h("div", {}, h("div", { style: "margin:0 0 18px -14px" }, chips([["order", "Einzelkauf"], ["plan", "Sparplan"]], "order", v => { form.hidden = v !== "order"; pf.el.hidden = v !== "plan"; })), form, pf.el)));
+  const el = h("div", {}, h("div", { class: "cols" }, h("div", { class: "stack" }, h("div", {}, top, h("div", { style: "margin-top:22px" }, cbox), h("div", { style: "margin:10px 0 0 -14px" }, chips(RANGES, range, v => { range = v; loadChart(); })), O_ && h("p", { class: "mute small", style: "margin-top:10px" }, "Berechneter Verlauf mit der heutigen Schwankung."), O_ && info), mine), h("div", { class: "side" }, S.phase !== "ende" && h("div", {}, !O_ && h("div", { style: "margin:0 0 18px -14px" }, chips([["order", "Einzelkauf"], ["plan", "Sparplan"]], "order", v => { form.hidden = v !== "order"; pf.el.hidden = v !== "plan"; })), form, pf.el))), !O_ && h("div", { style: "margin-top:48px" }, info));
   update(); loadChart(); return { el, update };
 }
 
@@ -436,8 +449,10 @@ function vRules() {
       P("Die geplanten Käufe werden zum ersten Börsenkurs nach Spielstart ausgeführt: Krypto direkt an Neujahr, Aktien und Fonds am ersten Handelstag. Dafür fällt keine Gebühr an. Fremde Portfolios sind erst ab dem Start sichtbar."),
     H2("Long, short und Hebel"), P("Long gewinnt bei steigenden, short bei fallenden Kursen. Ein Hebel vervielfacht die Bewegung: Mit Hebel 5 werden aus 2 % Kursgewinn 10 % auf deinen Einsatz, umgekehrt genauso."),
       P("Jede Position haftet nur mit ihrem eigenen Einsatz. Ist er aufgebraucht, wird sie geschlossen und das Geld ist weg. Bei Hebel 5 passiert das nach etwa 20 % Kursbewegung gegen dich. Mehr als den Einsatz verlierst du nie."),
+    H2("Optionsscheine"), P("Ein Call gewinnt, wenn der Basiswert steigt, ein Put, wenn er fällt. Beide laufen an einem festen Tag aus. Dann zählt nur noch, wie weit der Kurs über (Call) oder unter (Put) dem Basispreis liegt. Den Rest verlierst du, im schlimmsten Fall den ganzen Einsatz."),
+      P("Die Scheine gibt es nur in diesem Spiel. Ihr Preis wird jede Minute nach Black-Scholes aus dem Kurs des Basiswerts berechnet. Die angenommene Schwankung passt sich täglich an. Beim Kaufen und beim Verkaufen geht jeweils 1 % ab. In den letzten 14 Tagen kannst du nur noch verkaufen."),
     H2("Sparpläne"), P("Mit einem Sparplan kaufst du automatisch für einen festen Betrag: jeden Montag, am 1. und 15. oder am 1. des Monats, jeweils ab 10 Uhr zum nächsten Kurs. Das Geld kommt aus deinem freien Guthaben, Gebühr und Handelsspanne entfallen. Reicht das Guthaben nicht, fällt dieser Kauf aus und der Plan läuft weiter."),
-    H2("Kosten und Zinsen"), L(`Jede Order kostet ${eur(c.fee)}. Dazu kommt eine Handelsspanne von ${plainPct(c.spread)} beim Kaufen und beim Verkaufen.`, `Freies Guthaben bringt ${plainPct(c.cashRate)} Zinsen im Jahr.`, `Bei Long mit Hebel zahlst du ${plainPct(c.finRate)} im Jahr auf das geliehene Geld, also auf alles über deinem Einsatz.`, `Bei Short zahlst du ${plainPct(c.shortFee)} Leihgebühr im Jahr auf das ganze Volumen.`),
+    H2("Kosten und Zinsen"), L(`Jede Order kostet ${eur(c.fee)}. Dazu kommt eine Handelsspanne von ${plainPct(c.spread)} beim Kaufen und beim Verkaufen, bei Optionsscheinen 1 %.`, `Freies Guthaben bringt ${plainPct(c.cashRate)} Zinsen im Jahr.`, `Bei Long mit Hebel zahlst du ${plainPct(c.finRate)} im Jahr auf das geliehene Geld, also auf alles über deinem Einsatz.`, `Bei Short zahlst du ${plainPct(c.shortFee)} Leihgebühr im Jahr auf das ganze Volumen.`),
     H2("Kurse"), P("Krypto und Währungen kommen in Echtzeit, Orders werden sofort ausgeführt. Alle anderen Kurse sind Handelskurse deutscher Börsen in Euro und treffen mit 15 Minuten Verzögerung ein."),
       P("Damit niemand mit Wissen aus den letzten 15 Minuten handelt, gilt für jede Order der erste Börsenkurs nach dem Moment, in dem du sie abschickst. Du erfährst ihn etwa 15 Minuten später. Nachts und am Wochenende wartet die Order auf die nächste Öffnung."),
       P("US-Aktien werden zu ihrem Euro-Kurs gehandelt. Du trägst also auch das Wechselkursrisiko."),
@@ -475,7 +490,7 @@ function vAdmin() {
     const nm = field("Name", p.name), am = field("Guthaben ändern, minus zum Abziehen", "", "€", { placeholder: "0" }), del = field(`Zum Löschen den Namen „${p.name}“ eintippen`, "");
     openDialog(p.name, h("p", { class: "mute", style: "margin-top:-14px" }, `Dabei seit ${date(p.created)}, ${p.pin ? "mit PIN" : "ohne PIN"}${p.locked ? ", gerade gesperrt" : ""}, ${p.logins} ${p.logins === 1 ? "Anmeldung" : "Anmeldungen"}`),
       h("p", { class: "big", style: "font-size:38px;margin:14px 0 18px" }, eur(p.total)),
-      h("ul", { class: "list" }, p.positions.map(x => posRow(x, false)), p.orders.map(o => { const i = I[o.i] || { id: o.i, name: o.i }; return h("li", {}, h("div", { class: "row" }, badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, (o.kind === "open" ? sideText(o.side, o.lev) : "Verkauf " + plainPct(o.fraction)) + (S.phase === "aufbau" ? ", geplant" : ", wartet"))), h("div", { class: "r" }, h("div", { class: "t" }, o.kind === "open" ? eur(o.stake) : "")))); }), p.plans.map(x => planRow(x, false)), cashRow(p)),
+      h("ul", { class: "list" }, p.positions.map(x => posRow(x, false)), p.orders.map(o => { const i = I[o.i] || { id: o.i, name: o.i }; return h("li", {}, h("div", { class: "row" }, badge(i), h("div", {}, h("div", { class: "t" }, i.name), h("div", { class: "s" }, (o.kind === "open" ? sideText(o.side, o.lev, i) : "Verkauf " + plainPct(o.fraction)) + (S.phase === "aufbau" ? ", geplant" : ", wartet"))), h("div", { class: "r" }, h("div", { class: "t" }, o.kind === "open" ? eur(o.stake) : "")))); }), p.plans.map(x => planRow(x, false)), cashRow(p)),
       h("div", { class: "form", style: "margin-top:24px" },
         h("form", { onsubmit: async e => { e.preventDefault(); done(await send("player_rename", { id, name: nm.i.value }, e.submitter)); } }, nm.el, h("button", { class: "btn soft", style: "margin-top:8px" }, "Umbenennen")),
         h("form", { onsubmit: async e => { e.preventDefault(); const v = num(am.i.value); done(Number.isFinite(v) ? await send("player_cash", { id, amount: v }, e.submitter) : "Gib einen Betrag ein."); } }, am.el, h("button", { class: "btn soft", style: "margin-top:8px" }, "Guthaben ändern")),
@@ -541,7 +556,7 @@ function positionDialog(pid) {
   const save = h("button", { type: "button", class: "btn soft", style: "margin-top:12px", onclick: async () => { const g = e => e.value.trim() === "" ? null : num(e.value) / 100, a = g(sl), b = g(tp); if (Number.isNaN(a) || Number.isNaN(b)) { err.textContent = "Grenzen bitte als Zahl eingeben, zum Beispiel 25."; return; } const x = await act("bs_protect", { p_token: store.token, p_position: pid, p_sl: a, p_tp: b }, save); if (x.error) err.textContent = x.error; else { err.textContent = ""; toast("Grenzen gespeichert"); } } }, "Grenzen speichern");
   const kv = [["Einsatz", eur(p.stake)], ["Volumen beim Kauf", eur(p.stake * p.lev)], [i.cat === "waehrung" ? "Betrag" : "Stück", nf(0, { maximumFractionDigits: 4 }).format(p.qty)], ["Einstiegskurs", money(p.entry, "EUR")], ["Aktueller Kurs", money(p.eur, "EUR")],
     (p.lev > 1 || p.side < 0) && ["Totalverlust bei etwa", money(liq, i.c)], Math.abs(p.acc) > .005 && ["Aufgelaufene Ausschüttung", sEur(p.acc)], Math.abs(p.paid) > .005 && [p.side > 0 ? "Schon ausgezahlt" : "Schon gezahlt", sEur(p.paid)], p.fin > .005 && ["Finanzierung bisher", eur(-p.fin)], ["Eröffnet", date(p.at, "dt")]].filter(Boolean);
-  openDialog(i.name, h("p", { class: "mute", style: "margin-top:-14px" }, sideText(p.side, p.lev)), h("p", { class: "big", style: "font-size:38px;margin-top:14px" }, eur(p.value)), h("p", { class: "sub " + tone(r) }, `${sEur(r)} (${pct(r / p.stake)})`),
+  openDialog(i.name, h("p", { class: "mute", style: "margin-top:-14px" }, sideText(p.side, p.lev, i)), h("p", { class: "big", style: "font-size:38px;margin-top:14px" }, eur(p.value)), h("p", { class: "sub " + tone(r) }, `${sEur(r)} (${pct(r / p.stake)})`),
     h("dl", { class: "kv", style: "margin:16px 0" }, kv.map(([a, b]) => h("div", {}, h("dt", {}, a), h("dd", {}, b)))),
     S.phase === "spiel" && h("div", { class: "form" }, h("details", { class: "more", open: p.sl != null || p.tp != null }, h("summary", {}, "Verlust und Gewinn begrenzen"), h("div", { class: "two" }, h("label", { class: "f" }, "Bei Verlust von", h("div", { class: "inp" }, sl, h("span", {}, "%"))), h("label", { class: "f" }, "Bei Gewinn von", h("div", { class: "inp" }, tp, h("span", {}, "%")))), save),
       p.closing ? h("p", { class: "mute" }, "Der Verkauf wartet auf den nächsten Börsenkurs.") : h("div", {}, chips([[.25, "25 %"], [.5, "50 %"], [.75, "75 %"], [1, "Alles"]], 1, v => { part = v; lbl(); }, "fill"), h("div", { style: "margin-top:12px" }, btn)), err),
