@@ -40,7 +40,8 @@ const tone = v => v > .00005 ? "up" : v < -.00005 ? "down" : "mute";
 const SYM = { EUR: "€", USD: "$", GBP: "£" };
 function money(v, cur) {
   if (cur === "GBp" || cur === "GBX") { v /= 100; cur = "GBP"; }
-  const a = Math.abs(v), d = a >= 10 ? 2 : a >= 1 ? 3 : a >= .1 ? 4 : 5;
+  const a = Math.abs(v); if (a > 0 && a < .001) return minus(new Intl.NumberFormat("de-DE", { maximumSignificantDigits: 4 }).format(v)) + " " + (SYM[cur] || cur);
+  const d = a >= 10 ? 2 : a >= 1 ? 3 : a >= .1 ? 4 : 5;
   return minus(nf(d).format(v)) + " " + (SYM[cur] || cur);
 }
 const num = s => { s = String(s).trim().replace(/[\s€%]/g, ""); if (s.includes(",")) s = s.replace(/\./g, "").replace(",", "."); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ""); return s === "" ? NaN : Number(s); };
@@ -52,7 +53,7 @@ let toastT;
 function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), 4200); }
 
 /* ---------- Daten ---------- */
-let S = null, M = [], I = {}, curves = {}, curvesAt = 0, skew = 0;
+let S = null, M = [], I = {}, curves = {}, curvesAt = 0, marketAt = 0, skew = 0;
 async function rpc(fn, args = {}) {
   const key = CFG.supabaseKey, H = { "Content-Type": "application/json", apikey: key };
   if (key.startsWith("eyJ")) H.Authorization = "Bearer " + key;
@@ -67,8 +68,9 @@ async function act(fn, args, btn) {
   finally { if (btn) btn.disabled = false; }
 }
 async function load() {
-  const [s, m] = await Promise.all([rpc("bs_state", { p_token: store.token || null }), rpc("bs_market")]);
-  S = s; M = m; I = Object.fromEntries(m.map(x => [x.id, x])); skew = s.now - Date.now() / 1000;
+  const fresh = Date.now() - marketAt > 55e3;   // Kurse ändern sich höchstens einmal pro Minute
+  const [s, m] = await Promise.all([rpc("bs_state", { p_token: store.token || null }), fresh ? rpc("bs_market") : M]);
+  S = s; if (fresh) { M = m; marketAt = Date.now(); I = Object.fromEntries(m.map(x => [x.id, x])); } skew = s.now - Date.now() / 1000;
   if (store.token && !s.me) store.token = null;
   if (s.phase !== "aufbau" && Date.now() - curvesAt > 3e5) { curves = await rpc("bs_curves"); curvesAt = Date.now(); }
 }
@@ -340,11 +342,12 @@ function optInfo(i) {
     ["Gewinnschwelle am Laufzeitende", money(o.k + o.cp * i.e, "EUR")], ["Hebel derzeit etwa", nf(1).format(delta * b.e / i.e) + "-fach"], ["Angenommene Schwankung", nf(0).format(o.vol * 100) + " % im Jahr"]].map(([a, v]) => h("div", {}, h("dt", {}, a), h("dd", {}, v)))),
     h("p", { class: "mute small", style: "margin-top:12px;max-width:60ch" }, `Am Ende bekommst du, was ${b.name} ${up ? "über" : "unter"} ${money(o.k, "EUR")} liegt. Liegt der Kurs ${up ? "darunter" : "darüber"}, verfällt der Schein wertlos.`));
 }
-let mk = { q: "", cat: "alle", sort: "std" };
+let mk = { q: "", cat: "alle", sort: "std", land: "" };
 function vMarket() {
-  const out = h("div");
+  const out = h("div"), n = {}; for (const i of M) if (i.a && i.cat === "aktie") n[i.sub] = (n[i.sub] || 0) + 1;
+  const lands = h("div", { class: "lands" }, chips([["", "Alle Länder"], ...Object.keys(n).sort((a, b) => n[b] - n[a]).map(l => [l, `${l} ${n[l]}`])], mk.land, v => { mk.land = v; list(); }));
   const list = () => {
-    const q = mk.q.trim().toLowerCase(); let L = M.filter(i => i.a && (mk.cat === "alle" || i.cat === mk.cat) && (!q || (i.name + " " + i.id + " " + i.sub + " " + CATS[i.cat]).toLowerCase().includes(q)));
+    const q = mk.q.trim().toLowerCase(); lands.hidden = mk.cat !== "aktie"; let L = M.filter(i => i.a && (mk.cat === "alle" || i.cat === mk.cat) && (mk.cat !== "aktie" || !mk.land || i.sub === mk.land) && (!q || (i.name + " " + i.id + " " + i.sub + " " + CATS[i.cat]).toLowerCase().includes(q)));
     const ch = i => i.p / i.v - 1; if (mk.cat === "alle" && (mk.sort === "up" || mk.sort === "down")) L = L.filter(i => !i.opt);
     if (mk.sort === "up") L.sort((a, b) => ch(b) - ch(a)); if (mk.sort === "down") L.sort((a, b) => ch(a) - ch(b)); if (mk.sort === "az") L.sort((a, b) => a.name.localeCompare(b.name, "de"));
     if (!L.length) { out.replaceChildren(h("div", { class: "void", style: "min-height:180px;margin-top:28px" }, M.length ? `Nichts gefunden zu „${mk.q}“. Such nach Name, Kürzel oder Land.` : "Die ersten Kurse werden gerade geladen.")); return; }
@@ -355,7 +358,7 @@ function vMarket() {
   const s = h("input", { type: "search", value: mk.q, placeholder: "Name, Kürzel oder Land", "aria-label": "Werte suchen", oninput: e => { mk.q = e.target.value; list(); } });
   const cc = chips([["alle", "Alle"], ...Object.entries(CATS)], mk.cat, v => { mk.cat = v; list(); });
   const so = h("select", { "aria-label": "Sortierung", onchange: e => { mk.sort = e.target.value; list(); } }, [["std", "Nach Bedeutung"], ["up", "Gewinner heute"], ["down", "Verlierer heute"], ["az", "Von A bis Z"]].map(([v, l]) => h("option", { value: v, selected: v === mk.sort }, l)));
-  list(); return { el: h("div", {}, h("h1", {}, "Märkte"), h("div", { class: "inp", style: "margin-top:20px;max-width:520px" }, s), h("div", { class: "tools" }, h("div", { style: "flex:1;min-width:0;margin-left:-14px" }, cc), so), out), update: list };
+  list(); return { el: h("div", {}, h("h1", {}, "Märkte"), h("div", { class: "inp", style: "margin-top:20px;max-width:520px" }, s), h("div", { class: "tools" }, h("div", { style: "flex:1;min-width:0;margin-left:-14px" }, cc), so), lands, out), update: list };
 }
 
 const RANGES = [["1d", "1 Tag"], ["5d", "1 Woche"], ["1mo", "1 Monat"], ["1y", "1 Jahr"]];
@@ -459,7 +462,7 @@ function vRules() {
       P("US-Aktien werden zu ihrem Euro-Kurs gehandelt. Du trägst also auch das Wechselkursrisiko."),
     H2("Dividenden, Staatsanleihen und Rohstoffe"), P("Staatsanleihen schütten monatlich Zinsen aus, viele Aktien vierteljährlich eine Dividende. Wie viel, steht beim jeweiligen Wert. Die Sätze sind für das Spiel festgelegt und entsprechen nicht genau den echten Zahlungen."),
       P("Der Ertrag läuft täglich auf und wird zum Ersten des Monats oder Quartals deinem Guthaben gutgeschrieben. Verkaufst du vorher, bekommst du den Anteil bis dahin. Mit Hebel gilt er für das ganze Volumen, bei Short zahlst du ihn."),
-      P("Inflationsanleihen und Index-Fonds schütten nicht aus, weil sie Erträge wieder anlegen. Das steckt schon im Kurs. Aktiensplits werden verrechnet, Steuern gibt es nicht."),
+      P("Inflationsanleihen, Index-Fonds und einige Anleihefonds schütten nicht aus, weil sie Erträge wieder anlegen. Das steckt schon im Kurs. Aktiensplits werden verrechnet, Steuern gibt es nicht."),
       P("Staatsanleihen, Indizes und Rohstoffe handelst du über börsengehandelte Fonds. Fonds auf Öl, Gas und Agrarrohstoffe halten Terminkontrakte, die laufend erneuert werden. Ihr Kurs kann deshalb spürbar vom Rohstoffpreis abweichen."),
     P(h("span", { class: "mute" }, "Kursdaten ohne Gewähr.")),
     h("p", { style: "margin-top:38px;font-weight:550" }, "Ganz liebe Grüße, frohe Weihnachten und viel Spaß!", h("br"), "Dennis")) };
