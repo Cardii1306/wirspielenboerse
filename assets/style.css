@@ -91,6 +91,8 @@ a.row:hover .t,button.row:hover .t{text-decoration:underline;text-underline-offs
 .row .r{text-align:right;white-space:nowrap}.row .r .t{overflow:visible}
 .badge{width:44px;height:44px;border-radius:50%;background:var(--fill);display:grid;place-items:center;font-size:11.5px;font-weight:700;letter-spacing:-.02em;overflow:hidden}
 .badge.cash{background:var(--ink);color:var(--on-ink);font-size:17px}
+.quote{margin-top:4px;font-size:15px;line-height:1.4;overflow-wrap:anywhere}
+.feed{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;padding:14px 0;align-items:start}.feed p{margin:0}.feed p.quote{margin-top:5px}.feed a{font-weight:600;text-decoration:none}.feed a:hover{text-decoration:underline}.feed .s{margin-top:4px;font-size:14px;color:var(--mute)}.feed .r{font-weight:550}
 .x{color:var(--mute);font-weight:550;font-size:14px;padding:6px 0}.x:hover{color:var(--down)}
 .group{margin-top:36px}
 .market{display:grid;grid-template-columns:1fr 1fr;column-gap:64px}
