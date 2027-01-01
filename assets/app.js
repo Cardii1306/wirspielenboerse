@@ -361,12 +361,21 @@ function vMarket() {
   list(); return { el: h("div", {}, h("h1", {}, "Märkte"), h("div", { class: "inp", style: "margin-top:20px;max-width:520px" }, s), h("div", { class: "tools" }, h("div", { style: "flex:1;min-width:0;margin-left:-14px" }, cc), so), lands, out), update: list };
 }
 
+const SECTORS = { "Information Technology": "Informationstechnik", "Technology": "Informationstechnik", "Communication Services": "Kommunikation", "Consumer Discretionary": "Konsumgüter und Handel", "Consumer Cyclical": "Konsumgüter und Handel", "Consumer Staples": "Basiskonsum", "Consumer Defensive": "Basiskonsum", "Health Care": "Gesundheit", "Healthcare": "Gesundheit", "Financials": "Finanzen", "Financial Services": "Finanzen", "Industrials": "Industrie", "Materials": "Grundstoffe", "Basic Materials": "Grundstoffe", "Energy": "Energie", "Utilities": "Versorger", "Real Estate": "Immobilien" };
+const big = (mio, c = "EUR") => { const a = Math.abs(mio), [d, u] = a >= 999950 ? [1e6, "Bio."] : a >= 999.5 ? [1e3, "Mrd."] : [1, "Mio."], x = a / d; return minus(nf(0, { maximumFractionDigits: x < 99.95 && d > 1 ? 1 : 0 }).format(mio / d)) + ` ${u} ${SYM[c] || c}`; };
 const RANGES = [["1d", "1 Tag"], ["5d", "1 Woche"], ["1mo", "1 Monat"], ["1y", "1 Jahr"]];
 function vInstrument(id) {
   if (!I[id]) return { el: h("div", { class: "void", style: "min-height:240px" }, "Für diesen Wert gibt es gerade keinen Kurs."), update() { if (I[id]) render(); } };
   const f = { side: 1, lev: 1, stake: "", sl: "", tp: "" }; let range = "1y", pts = [], seq = 0;
   const top = h("div"), mine = h("div"), info = h("div"), O_ = I[id].opt, empty = h("div", { class: "void", style: "min-height:300px" }, "Lade Kursverlauf");
   const c = chart({ title: "Kursverlauf", height: 320, series: [], byIndex: true, value: v => money(v, I[id].c) }); const cbox = h("div", {}, empty);
+  const facts = h("div", { class: "facts", hidden: true }); let F = null;
+  const drawFacts = () => {
+    if (!F) return; const i = I[id], mc = F.k && F.k * i.e, kgv = F.pe && mc && F.ni ? mc / F.ni : 0, per = F.period && (F.period.slice(5, 7) === "12" ? F.period.slice(0, 4) : "bis " + date(Date.parse(F.period) / 1000, "my"));
+    const R = [mc && ["Börsenwert", big(mc)], kgv && ["KGV", kgv < 0 ? "keins, Verlust" : kgv > 1000 ? "über 1.000" : nf(1).format(kgv)], F.rev && [`Umsatz ${per}`, big(F.rev, F.cur)], F.ni && [`${F.ni < 0 ? "Verlust" : "Gewinn"} ${per}`, big(Math.abs(F.ni), F.cur)], F.sector && ["Branche", SECTORS[F.sector] || F.sector]].filter(Boolean);
+    facts.hidden = !R.length; if (R.length) facts.replaceChildren(h("div", { class: "head" }, h("h2", {}, "Kennzahlen")), h("dl", { class: "kv" }, R.map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", { class: "num" }, v)))), h("p", { class: "mute small", style: "margin-top:10px" }, h("a", { href: "https://eulerpool.com", target: "_blank", rel: "noopener", class: "mute" }, "Data by Eulerpool")));
+  };
+  if (I[id].cat === "aktie") rpc("bs_info", { p_id: id }).then(x => { F = x; drawFacts(); }).catch(() => {});
   const drawChart = () => {
     const i = I[id]; if (pts.length < 2) return;
     const P = [...pts]; if (i.t > P[P.length - 1][0]) P.push([i.t, i.p]); const up = i.p >= (range === "1d" ? i.v : P[0][1]);
@@ -416,7 +425,7 @@ function vInstrument(id) {
     !O_ && h("div", {}, h("div", { class: "between small mute", style: "font-weight:550" }, h("span", {}, "Hebel"), levOut), slider), more, sum, wait, err, go);
   stake.id = "stake"; const pf = planForm(id, null, () => update()); pf.el.hidden = true;
   const update = () => {
-    const i = I[id], ch = i.p / i.v - 1, W = M.filter(x => x.a && x.opt && x.opt.u === id);
+    drawFacts(); const i = I[id], ch = i.p / i.v - 1, W = M.filter(x => x.a && x.opt && x.opt.u === id);
     info.replaceChildren(...(O_ ? [optInfo(i) || ""] : W.length ? [h("div", { class: "head" }, h("h2", {}, "Optionsscheine")), h("ul", { class: "list market" }, W.map(marketRow))] : [])); info.hidden = !O_ && !W.length;
     top.replaceChildren(...[h("a", { class: "link", href: "#/markt" }, "Zurück zu den Märkten"), h("h1", { style: "margin-top:14px" }, i.name), h("p", { class: "mute", style: "margin-top:4px" }, O_ ? "Optionsschein, " + i.sub : `${i.sub}, ${i.id}`),
       h("p", { class: "big", style: "margin-top:20px" }, money(i.p, i.c)), h("p", { class: "sub" }, h("span", { class: tone(ch) }, pct(ch) + " heute"), i.c !== "EUR" && h("span", { class: "mute" }, "  " + money(i.e, "EUR"))),
@@ -425,7 +434,7 @@ function vInstrument(id) {
     const m = me(), P = m ? m.positions.filter(p => p.i === id) : [], O = m ? m.orders.filter(o => o.i === id) : [], L = m && S.phase !== "ende" ? m.plans.filter(x => x.i === id) : [];
     mine.replaceChildren(...(P.length + O.length ? [h("div", { class: "head" }, h("h2", {}, S.phase === "aufbau" ? "Von dir eingeplant" : "Deine Positionen")), h("ul", { class: "list" }, P.map(p => posRow(p, true)), O.map(orderRow))] : []), ...(L.length ? [h("h2", { style: `margin:${P.length + O.length ? 36 : 0}px 0 10px` }, "Deine Sparpläne"), h("ul", { class: "list" }, L.map(x => planRow(x)))] : [])); mine.hidden = !(P.length + O.length + L.length); calc(); pf.calc();
   };
-  const el = h("div", {}, h("div", { class: "cols" }, h("div", { class: "stack" }, h("div", {}, top, h("div", { style: "margin-top:22px" }, cbox), h("div", { style: "margin:10px 0 0 -14px" }, chips(RANGES, range, v => { range = v; loadChart(); })), O_ && h("p", { class: "mute small", style: "margin-top:10px" }, "Berechneter Verlauf mit der heutigen Schwankung."), O_ && info), mine), h("div", { class: "side" }, S.phase !== "ende" && h("div", {}, !O_ && h("div", { style: "margin:0 0 18px -14px" }, chips([["order", "Einzelkauf"], ["plan", "Sparplan"]], "order", v => { form.hidden = v !== "order"; pf.el.hidden = v !== "plan"; })), form, pf.el))), !O_ && h("div", { style: "margin-top:48px" }, info));
+  const el = h("div", {}, h("div", { class: "cols" }, h("div", { class: "stack" }, h("div", {}, top, h("div", { style: "margin-top:22px" }, cbox), h("div", { style: "margin:10px 0 0 -14px" }, chips(RANGES, range, v => { range = v; loadChart(); })), O_ && h("p", { class: "mute small", style: "margin-top:10px" }, "Berechneter Verlauf mit der heutigen Schwankung."), O_ && info), mine), h("div", { class: "side" }, S.phase !== "ende" && h("div", {}, !O_ && h("div", { style: "margin:0 0 18px -14px" }, chips([["order", "Einzelkauf"], ["plan", "Sparplan"]], "order", v => { form.hidden = v !== "order"; pf.el.hidden = v !== "plan"; })), form, pf.el)), facts), !O_ && h("div", { style: "margin-top:48px" }, info));
   update(); loadChart(); return { el, update };
 }
 
