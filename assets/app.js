@@ -291,6 +291,27 @@ function vWelcome() {
   return { el, update() { cd && cd.update(); race.update(); } };
 }
 
+/* Auszeichnungen */
+const AWARDS = {
+  diamond: ["💎", "Diamond Hands", "Drei Monate nichts verkauft", x => "seit " + date(x.t, "d")],
+  kracht: ["💥", "Es kracht", "Größter Gewinn mit einem einzigen Verkauf", x => `${sEur(x.v)} mit ${x.n}`],
+  risk: ["🎢", "No Risk no Fun", "Höchster laufender Hebel ab 1.000 € Einsatz", x => `Hebel ${x.lev} auf ${x.n}, ${eur(x.v, 0)}`],
+  letzter: ["🐌", "Die Letzten werden die Ersten sein", "Gerade auf dem letzten Platz", () => ""],
+  tried: ["🪦", "At least I tried", "Totalverlust erlitten", x => (x.c > 1 ? x.c + "-mal, zuletzt " : "") + x.n],
+  rookie: ["🐣", "Rookie", "Zuletzt dazugekommen", x => "am " + date(x.t, "d")] };
+let B = [], badgesAt = 0, badgesJob = null;
+const loadBadges = async cb => {
+  if (S.phase === "aufbau") return;
+  if (!badgesJob && Date.now() - badgesAt > 55e3) badgesJob = rpc("bs_badges").then(x => { B = x; badgesAt = Date.now(); }).catch(() => {}).finally(() => { badgesJob = null; });
+  await badgesJob; cb();
+};
+const badgeIcons = id => { const X = B.filter(x => x.pid === id); return X.length ? h("span", { class: "icons" }, X.map(x => h("span", { role: "img", title: AWARDS[x.b][1], "aria-label": AWARDS[x.b][1] }, AWARDS[x.b][0]))) : null; };
+const badgeList = id => B.filter(x => x.pid === id).map(x => { const [e, t, d, f] = AWARDS[x.b], z = f(x); return h("li", { class: "award" }, h("span", { class: "em", "aria-hidden": "true" }, e), h("div", {}, h("p", { class: "t" }, t), h("p", { class: "s" }, z ? `${d}: ${z}` : d))); });
+function awardBoard() {
+  return h("ul", { class: "list" }, Object.entries(AWARDS).map(([k, [e, t, d, f]]) => { const X = B.filter(x => x.b === k);
+    return h("li", { class: "award" }, h("span", { class: "em", "aria-hidden": "true" }, e), h("div", {}, h("p", { class: "t" }, t), h("p", { class: "s" }, d),
+      X.length ? X.map(x => { const z = f(x), self = me() && me().id === x.pid; return h("p", { class: "who" }, h("a", { href: self ? "#/" : "#/spieler/" + x.pid }, x.who), z && h("span", { class: "mute" }, " " + z)); }) : h("p", { class: "who mute" }, k === "diamond" && S.now < S.start + 90 * 86400 ? "Noch niemand, frühestens Anfang April" : "Noch niemand"))); }));
+}
 function raceBlock(full) {
   const el = h("div"); let days = 0, c = null;
   const series = () => {
@@ -312,7 +333,7 @@ function raceBlock(full) {
       h("tbody", {}, rows.map(p => {
         const r = p.total / S.cfg.cash - 1, self = me() && me().id === p.id;
         return h("tr", { class: p.bench ? "bench" : "pick" + (self ? " self" : ""), onmouseenter: () => c && c.heat(p.id), onmouseleave: () => c && c.heat(null), onclick: () => { if (!p.bench) location.hash = self ? "#/" : "#/spieler/" + p.id; } },
-          h("td", {}, p.bench ? "" : ++n), h("td", {}, p.bench ? p.name : h("a", { href: self ? "#/" : "#/spieler/" + p.id }, p.name)),
+          h("td", {}, p.bench ? "" : ++n), h("td", {}, p.bench ? p.name : [h("a", { href: self ? "#/" : "#/spieler/" + p.id }, p.name), full && badgeIcons(p.id)]),
           h("td", { class: "hide-s " + (p.bench ? "" : tone(p.day || 0)) }, p.bench ? "" : pct(p.day || 0)), h("td", { class: p.bench ? "" : tone(r) }, pct(r)), h("td", {}, eur(p.total, 0)));
       }))));
     if (c) c.set({ series: series() });
@@ -327,7 +348,7 @@ function raceBlock(full) {
 
 function vPortfolio() {
   if (!me()) return vWelcome();
-  const top = h("div"), body = h("div", { class: "stack" }), side = h("div", { class: "side stack" }); let days = 0, c = null, act_ = null;
+  const top = h("div"), body = h("div", { class: "stack" }), side = h("div", { class: "side stack" }); const aw_ = h("div", { hidden: true }); let days = 0, c = null, act_ = null;
   const cd = S.phase === "aufbau" ? countdown() : null;
   const pts = () => curve(me().id, me().total, days);
   if (S.phase !== "aufbau") c = chart({ title: "Verlauf deines Portfolios", height: 280, value: v => eur(v), ref: [{ v: S.cfg.cash }], series: [] });
@@ -354,7 +375,7 @@ function vPortfolio() {
     const near = S.players.map((p, i) => ({ ...p, n: i + 1 })).filter(p => p.n <= 3 || Math.abs(p.n - rank) <= 1);
     side.replaceChildren(S.phase === "aufbau" ? raceBlock(false).el : h("div", {}, h("div", { class: "head" }, h("h2", {}, `Platz ${rank} von ${S.players.length}`), h("a", { class: "link", href: "#/rangliste" }, "Ganze Liste")),
       h("table", {}, h("tbody", {}, near.map(p => h("tr", { class: "pick" + (p.id === m.id ? " self" : ""), onclick: () => { if (p.id !== m.id) location.hash = "#/spieler/" + p.id; } }, h("td", {}, p.n), h("td", {}, h("a", { href: p.id === m.id ? "#/" : "#/spieler/" + p.id }, p.name)), h("td", { class: tone(p.total / S.cfg.cash - 1) }, pct(p.total / S.cfg.cash - 1))))))),
-      act_ || "");
+      aw_, act_ || ""); if (S.phase !== "aufbau") loadBadges(() => { const L = badgeList(m.id); aw_.hidden = !L.length; aw_.replaceChildren(h("div", { class: "head" }, h("h2", {}, "Deine Auszeichnungen")), h("ul", { class: "list" }, L)); });
     if (S.phase !== "aufbau") rpc("bs_activity", { p_token: store.token }).then(a => {
       act_ = h("div", {}, h("div", { class: "head" }, h("h2", {}, "Letzte Vorgänge"), a.length > 6 && h("button", { class: "link", onclick: () => openDialog("Alle Vorgänge", h("ul", { class: "list" }, a.map(tradeRow))) }, "Alle")), activity);
       activity.replaceChildren(...(a.length ? a.slice(0, 6).map(tradeRow) : [h("li", { class: "mute" }, "Noch keine Käufe oder Verkäufe.")])); if (!act_.isConnected) side.append(act_);
@@ -492,10 +513,10 @@ function vPlayer(id) {
     box.replaceChildren(h("div", {}, h("div", { class: "head" }, h("h2", {}, "Positionen")), h("ul", { class: "list" }, d.positions.map(p => posRow(p, false)), cashRow(d)), allocation(d.positions.map(p => [p.i, p.value]), d.cash + d.reserved),
       d.reserved > .5 && h("p", { class: "mute small", style: "margin-top:12px" }, eur(d.reserved) + " stecken in Orders, die noch auf einen Kurs warten.")));
   };
-  const fb = S.phase !== "aufbau" && feedBlock(id, false); update();
-  return { el: h("div", { class: "stack", style: "max-width:720px" }, head, c && c.el, box, fb && h("div", {}, h("div", { class: "head" }, h("h2", {}, "Letzte Käufe und Verkäufe")), fb.el)), update() { update(); if (fb) fb.update(); } };
+  const fb = S.phase !== "aufbau" && feedBlock(id, false), aw = h("div", { hidden: true }), drawAw = () => { const L = badgeList(id); aw.hidden = !L.length; aw.replaceChildren(h("div", { class: "head" }, h("h2", {}, "Auszeichnungen")), h("ul", { class: "list" }, L)); }; update(); loadBadges(drawAw);
+  return { el: h("div", { class: "stack", style: "max-width:720px" }, head, c && c.el, aw, box, fb && h("div", {}, h("div", { class: "head" }, h("h2", {}, "Letzte Käufe und Verkäufe")), fb.el)), update() { update(); loadBadges(drawAw); if (fb) fb.update(); } };
 }
-function vRace() { const r = raceBlock(true); return { el: h("div", {}, h("div", { class: "head", style: "margin-bottom:26px" }, h("h1", {}, S.phase === "ende" ? "Endstand" : "Rangliste"), S.phase === "spiel" && h("span", { class: "live on small mute" }, "Live")), r.el, S.phase !== "aufbau" && h("p", { class: "mute small", style: "margin-top:18px;max-width:70ch" }, `Die gepunktete Linie zeigt, was aus ${F0.format(S.cfg.cash)} € geworden wäre, wenn man sie zum Start in den ${S.bench.name} gesteckt und nichts mehr angefasst hätte.`)), update: r.update }; }
+function vRace() { const r = raceBlock(true), aw = h("div", { hidden: true }); const upd = () => { r.update(); loadBadges(() => { if (!B.length) return; r.update(); aw.hidden = false; aw.replaceChildren(h("div", { class: "head" }, h("h2", {}, "Auszeichnungen")), awardBoard()); }); }; upd(); return { el: h("div", {}, h("div", { class: "head", style: "margin-bottom:26px" }, h("h1", {}, S.phase === "ende" ? "Endstand" : "Rangliste"), S.phase === "spiel" && h("span", { class: "live on small mute" }, "Live")), r.el, S.phase !== "aufbau" && h("p", { class: "mute small", style: "margin-top:18px;max-width:70ch" }, `Die gepunktete Linie zeigt, was aus ${F0.format(S.cfg.cash)} € geworden wäre, wenn man sie zum Start in den ${S.bench.name} gesteckt und nichts mehr angefasst hätte.`), S.phase !== "aufbau" && h("div", { style: "margin-top:48px;max-width:720px" }, aw)), update: upd }; }
 function vRules() {
   const c = S.cfg, P = (...x) => h("p", {}, ...x), H2 = t => h("h2", {}, t), L = (...x) => h("ul", {}, x.map(t => h("li", {}, t)));
   return { update() {}, el: h("div", { class: "rules" }, h("h1", {}, "Regeln"),
@@ -503,6 +524,7 @@ function vRules() {
       P("Die geplanten Käufe werden zum ersten Börsenkurs nach Spielstart ausgeführt: Krypto direkt an Neujahr, Aktien und Fonds am ersten Handelstag. Dafür fällt keine Gebühr an. Fremde Portfolios sind erst ab dem Start sichtbar."),
     H2("Aktivität und Begründungen"), P("Jeder ausgeführte Kauf und Verkauf erscheint für alle unter „Aktivität“. Wartende Orders bleiben bis zur Ausführung geheim, Sparpläne tauchen nicht auf."),
       P("Beim Kaufen kannst du einen Satz dazuschreiben, warum du es tust. Solange die Order wartet, lässt er sich ändern. Danach steht er fest und taucht beim Verkauf wieder auf."),
+    H2("Auszeichnungen"), P("Unter der Rangliste siehst du, wer gerade welche Auszeichnung hat. Sie werden laufend neu vergeben und ändern nichts an der Wertung."),
     H2("Claude spielt mit"), P("Unter den Spielern ist auch eine KI: Claude von Anthropic. Sie startet mit demselben Geld, zahlt dieselben Gebühren und sieht nur, was alle sehen. An Börsentagen schaut sie einmal am Nachmittag auf Nachrichten und Kurse und entscheidet selbst, ob sie handelt."),
     H2("Long, short und Hebel"), P("Long gewinnt bei steigenden, short bei fallenden Kursen. Ein Hebel vervielfacht die Bewegung: Mit Hebel 5 werden aus 2 % Kursgewinn 10 % auf deinen Einsatz, umgekehrt genauso."),
       P("Jede Position haftet nur mit ihrem eigenen Einsatz. Ist er aufgebraucht, wird sie geschlossen und das Geld ist weg. Bei Hebel 5 passiert das nach etwa 20 % Kursbewegung gegen dich. Mehr als den Einsatz verlierst du nie."),
